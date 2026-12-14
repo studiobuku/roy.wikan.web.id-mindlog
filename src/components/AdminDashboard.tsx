@@ -82,6 +82,10 @@ import {
   sanitizeBodyHeadingsH1,
   type BodyH1InspectionResult,
 } from '../lib/markdown';
+import {
+  HERO_HEADLINE_MAX_CHARS,
+  useResolvedAutoHeroHeadline,
+} from '../lib/heroAutoHeadline';
 import { TAG_INDEX_MIN_NOTES, resolveAbsoluteImageUrl } from '../lib/seo';
 import {
   computePublishedArticleAggregates,
@@ -111,6 +115,8 @@ import type {
   ArticleTocLayoutMode,
   CommentsConfig,
   DevLogConfig,
+  HeroTitleMode,
+  HeroTitleRotationInterval,
   Note,
   NoteStatus,
   SiteLanguage,
@@ -226,6 +232,8 @@ export function AdminDashboard({
     polishRequest || null
   );
   const [cameFromEditorForPolish, setCameFromEditorForPolish] = useState(false);
+  const [heroAutoPreviewOffset, setHeroAutoPreviewOffset] = useState(0);
+  const [showAllAutoHeroCandidates, setShowAllAutoHeroCandidates] = useState(false);
   const [h1AuditPanelOpen, setH1AuditPanelOpen] = useState(false);
   const [h1AuditFilter, setH1AuditFilter] = useState<'all' | 'published'>('all');
   const [h1BulkFixing, setH1BulkFixing] = useState(false);
@@ -1388,6 +1396,15 @@ export function AdminDashboard({
     },
     [en, flushRemoteConfigSync]
   );
+
+  const isAutoHeroTitle = cfgDraft.site.heroTitleMode === 'auto-article-quote';
+  const { activeHeadline: activeAutoHeroHeadline, candidates: autoHeroCandidates } =
+    useResolvedAutoHeroHeadline({
+      enabled: isAutoHeroTitle,
+      interval: cfgDraft.site.heroTitleRotationInterval || '1h',
+      notes,
+      manualOffset: heroAutoPreviewOffset,
+    });
 
   const handleLiveSiteAppearance = (
     patch: Partial<DevLogConfig['site']>,
@@ -2750,6 +2767,12 @@ export function AdminDashboard({
             setCameFromEditorForPolish(false);
             setPromptBuilderOpen(false);
             setImportModalOpen(true);
+          }}
+          onOpenWidgetEditor={() => {
+            setEditingNote(null);
+            setCameFromEditorForPolish(false);
+            setPromptBuilderOpen(false);
+            setTab('editor');
           }}
           stage3Preset={activeStage3Preset}
           notes={notes}
@@ -5025,6 +5048,16 @@ export function AdminDashboard({
                           storage={storage}
                           compact
                           standalone
+                          previewHeroTitle={
+                            isAutoHeroTitle ? activeAutoHeroHeadline?.text : undefined
+                          }
+                          previewHeroTargetSlug={
+                            isAutoHeroTitle ? activeAutoHeroHeadline?.noteSlug : undefined
+                          }
+                          previewHeroTargetNoteTitle={
+                            isAutoHeroTitle ? activeAutoHeroHeadline?.noteTitle : undefined
+                          }
+                          onOpenNote={onOpenNotePublic}
                           onUpdateHero={(patch, immediateRemote) =>
                             handleLiveSiteAppearance(patch, { immediateRemote })
                           }
@@ -6457,10 +6490,225 @@ export function AdminDashboard({
                           </p>
                         </div>
 
+                        {/* Mode Sumber Judul Utama Beranda (Manual vs Cerdas Auto-Berganti dari Artikel Terbit) */}
+                        <div className="rounded-xl border border-sky-200 dark:border-sky-800/70 bg-white/85 dark:bg-slate-900/75 p-4 space-y-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="block text-xs font-display font-bold text-slate-900 dark:text-white">
+                                {en
+                                  ? 'Frontpage H1 Headline Source Mode'
+                                  : 'Sumber Judul Utama Beranda / H1 Frontpage'}
+                              </span>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                {en
+                                  ? 'Choose fixed manual text or auto-rotating provocative excerpts (max 90 chars) from published articles that link directly to the article on click.'
+                                  : 'Pilih teks manual tetap atau ambil otomatis kalimat kontradiktif/memantik (maks. 90 karakter) dari artikel terbit yang langsung membuka artikel saat diklik.'}
+                              </p>
+                            </div>
+                            <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950 p-0.5 text-[11px] font-semibold">
+                              {(
+                                [
+                                  {
+                                    id: 'manual',
+                                    labelId: 'Manual',
+                                    labelEn: 'Manual',
+                                  },
+                                  {
+                                    id: 'auto-article-quote',
+                                    labelId: 'Cerdas & Auto-Berganti',
+                                    labelEn: 'Smart Auto-Quote',
+                                  },
+                                ] as Array<{ id: HeroTitleMode; labelId: string; labelEn: string }>
+                              ).map((modeOpt) => {
+                                const active =
+                                  (cfgDraft.site.heroTitleMode || 'manual') === modeOpt.id;
+                                return (
+                                  <button
+                                    key={modeOpt.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setHeroAutoPreviewOffset(0);
+                                      handleLiveSiteAppearance(
+                                        { heroTitleMode: modeOpt.id },
+                                        { immediateRemote: true }
+                                      );
+                                    }}
+                                    className={`px-3 py-1 rounded-md transition-colors ${
+                                      active
+                                        ? 'bg-sky-600 text-white shadow-2xs'
+                                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                                    }`}
+                                  >
+                                    {en ? modeOpt.labelEn : modeOpt.labelId}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {isAutoHeroTitle && (
+                            <div className="space-y-3 pt-2 border-t border-sky-100 dark:border-sky-900/60">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                                <div>
+                                  <label
+                                    htmlFor="hero-title-rotation-interval"
+                                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                                  >
+                                    {en
+                                      ? 'Auto-Change Rotation Interval'
+                                      : 'Interval Auto-Berganti di Beranda'}
+                                  </label>
+                                  <select
+                                    id="hero-title-rotation-interval"
+                                    value={cfgDraft.site.heroTitleRotationInterval || '1h'}
+                                    onChange={(e) =>
+                                      handleLiveSiteAppearance(
+                                        {
+                                          heroTitleRotationInterval: e.target
+                                            .value as HeroTitleRotationInterval,
+                                        },
+                                        { immediateRemote: true }
+                                      )
+                                    }
+                                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                  >
+                                    <option value="30s">
+                                      {en ? 'Every 30 seconds (Live Cycle)' : 'Setiap 30 detik (Berganti Langsung)'}
+                                    </option>
+                                    <option value="5m">
+                                      {en ? 'Every 5 minutes' : 'Setiap 5 menit'}
+                                    </option>
+                                    <option value="1h">
+                                      {en ? 'Every 1 hour (Recommended)' : 'Setiap 1 jam (Disarankan)'}
+                                    </option>
+                                    <option value="24h">
+                                      {en ? 'Every 24 hours (Daily Hook)' : 'Setiap 24 jam (Hook Harian)'}
+                                    </option>
+                                    <option value="per-visit">
+                                      {en ? 'Random on every page visit' : 'Acak setiap pengunjung buka beranda'}
+                                    </option>
+                                  </select>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                                  <button
+                                    type="button"
+                                    disabled={autoHeroCandidates.length <= 1}
+                                    onClick={() => setHeroAutoPreviewOffset((n) => n + 1)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-900/60 disabled:opacity-45"
+                                  >
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                    <span>
+                                      {en ? 'Test Next Quote' : 'Uji Putar Kalimat'}
+                                    </span>
+                                  </button>
+                                  {autoHeroCandidates.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setShowAllAutoHeroCandidates((v) => !v)}
+                                      className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:border-sky-400"
+                                    >
+                                      {showAllAutoHeroCandidates
+                                        ? en
+                                          ? 'Hide Candidates'
+                                          : 'Tutup Daftar'
+                                        : en
+                                        ? `View Pool (${autoHeroCandidates.length})`
+                                        : `Lihat Kandidat (${autoHeroCandidates.length})`}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              {activeAutoHeroHeadline ? (
+                                <div className="rounded-lg border border-sky-200 dark:border-sky-800/70 bg-sky-50/70 dark:bg-slate-950 p-3.5 space-y-2">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span className="inline-flex items-center gap-1.5 font-semibold text-sky-800 dark:text-sky-300">
+                                      <Sparkles className="w-3.5 h-3.5" />
+                                      <span>
+                                        {en
+                                          ? 'Active Auto-Extracted H1 Headline Preview:'
+                                          : 'Pratinjau Kalimat H1 Terpilih Saat Ini:'}
+                                      </span>
+                                    </span>
+                                    <span className="font-mono text-slate-600 dark:text-slate-300">
+                                      {activeAutoHeroHeadline.charCount}/{HERO_HEADLINE_MAX_CHARS}{' '}
+                                      {en ? 'chars' : 'karakter'} ·{' '}
+                                      {activeAutoHeroHeadline.reasons.join(' · ')}
+                                    </span>
+                                  </div>
+
+                                  <p className="text-sm sm:text-base font-display font-bold text-slate-900 dark:text-white leading-snug">
+                                    “{activeAutoHeroHeadline.text}”
+                                  </p>
+
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                                    <span className="truncate max-w-full">
+                                      {en ? 'Links on click to:' : 'Jika diklik menuju artikel:'}{' '}
+                                      <strong className="text-slate-800 dark:text-slate-200">
+                                        {activeAutoHeroHeadline.noteTitle}
+                                      </strong>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenNotePublic(activeAutoHeroHeadline.noteSlug)}
+                                      className="font-semibold text-sky-700 dark:text-sky-300 hover:underline shrink-0"
+                                    >
+                                      {en ? 'Open Target Article →' : 'Tes Buka Artikel →'}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200">
+                                  {en
+                                    ? 'No published articles with sentences <= 90 characters found yet. The manual fallback H1 below will be displayed until an article is published.'
+                                    : 'Belum ada artikel berstatus Terbit (published) dengan penggalan kalimat <= 90 karakter. Teks cadangan manual di bawah akan ditampilkan sementara.'}
+                                </div>
+                              )}
+
+                              {showAllAutoHeroCandidates && autoHeroCandidates.length > 0 && (
+                                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-2.5 max-h-56 overflow-y-auto space-y-1.5">
+                                  {autoHeroCandidates.slice(0, 15).map((cand, idx) => (
+                                    <div
+                                      key={cand.id}
+                                      className={`p-2 rounded-md border text-xs flex items-start justify-between gap-2 ${
+                                        activeAutoHeroHeadline?.id === cand.id
+                                          ? 'border-sky-400 bg-sky-50/70 dark:bg-sky-950/30'
+                                          : 'border-slate-200 dark:border-slate-800'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <p className="font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                                          {idx + 1}. {cand.text}
+                                        </p>
+                                        <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                          {cand.charCount}/90 kar · {cand.reasons.join(', ')} ·{' '}
+                                          {cand.noteTitle}
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenNotePublic(cand.noteSlug)}
+                                        className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:underline shrink-0"
+                                      >
+                                        {en ? 'Open' : 'Buka'}
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <div>
                             <label htmlFor="hero-title-input" className="block text-xs font-semibold mb-1">
-                              {en
+                              {isAutoHeroTitle
+                                ? en
+                                  ? 'Fallback Manual H1 (used when no published article matches)'
+                                  : 'Cadangan H1 Manual (dipakai jika belum ada artikel terbit)'
+                                : en
                                 ? 'Frontpage H1 Heading (Separate from Header Logo)'
                                 : 'Judul Utama Beranda / H1 Frontpage (Terpisah dari Logo Header)'}
                             </label>
@@ -6477,7 +6725,11 @@ export function AdminDashboard({
                               className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                             />
                             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                              {en
+                              {isAutoHeroTitle
+                                ? en
+                                  ? 'Smart Auto-Quote is active; this field serves as fallback.'
+                                  : 'Mode Cerdas Auto-Berganti sedang aktif; kolom ini berfungsi sebagai teks cadangan.'
+                                : en
                                 ? 'Displayed as the main H1 headline on the frontpage, independent from the header logo.'
                                 : 'Ditampilkan sebagai H1 utama di halaman depan (frontpage), terpisah dari sumber input logo header.'}
                             </p>
@@ -6577,6 +6829,16 @@ export function AdminDashboard({
                         backendLabel={storage.getActiveBackendLabel()}
                         isDark={isDark}
                         storage={storage}
+                        previewHeroTitle={
+                          isAutoHeroTitle ? activeAutoHeroHeadline?.text : undefined
+                        }
+                        previewHeroTargetSlug={
+                          isAutoHeroTitle ? activeAutoHeroHeadline?.noteSlug : undefined
+                        }
+                        previewHeroTargetNoteTitle={
+                          isAutoHeroTitle ? activeAutoHeroHeadline?.noteTitle : undefined
+                        }
+                        onOpenNote={onOpenNotePublic}
                         onUpdateHero={(patch, immediateRemote) =>
                           handleLiveSiteAppearance(patch, { immediateRemote })
                         }

@@ -11,6 +11,7 @@ import { isEnglishLang } from '../lib/i18n';
 import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { HeroFontId, HeroStyleId, SiteLanguage, ThemePaletteId } from '../types/note';
 import { renderExtraHeroTheme } from './HeroExtraThemes';
+import { HeroHeadingTag } from './HeroHeadingTag';
 
 export interface HeroRecentNoteSnippet {
   title: string;
@@ -41,6 +42,9 @@ export interface HeroSectionProps {
   onScrollToFeed?: () => void;
   searchSlot?: ReactNode;
   compactMobile?: boolean;
+  heroTitleTargetSlug?: string;
+  heroTitleTargetNoteTitle?: string;
+  baseUrl?: string;
 }
 
 export function HeroSection({
@@ -66,6 +70,9 @@ export function HeroSection({
   onScrollToFeed,
   searchSlot,
   compactMobile = false,
+  heroTitleTargetSlug,
+  heroTitleTargetNoteTitle,
+  baseUrl,
 }: HeroSectionProps) {
   const heroStyle = useResolvedHeroStyle(rawHeroStyle);
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -148,7 +155,12 @@ export function HeroSection({
               </div>
             )}
 
-            <h1
+            <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
               style={{ fontFamily: resolvedFont }}
               className={`${
                 compactMobile
@@ -171,7 +183,7 @@ export function HeroSection({
                 </span>
               )}
               <span>{parts.after}</span>
-            </h1>
+            </HeroHeadingTag>
 
             {cleanDesc && (
               <p
@@ -328,7 +340,12 @@ export function HeroSection({
               </div>
             )}
 
-            <h1
+            <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
               style={{ fontFamily: resolvedFont }}
               className={`${
                 compactMobile
@@ -337,7 +354,7 @@ export function HeroSection({
               } font-bold tracking-[-0.025em] text-white leading-[1.08] text-balance`}
             >
               {cleanTitle}
-            </h1>
+            </HeroHeadingTag>
 
             {cleanDesc && (
               <p
@@ -464,7 +481,12 @@ export function HeroSection({
               {cleanKicker}
             </p>
           )}
-          <h1
+          <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
             style={{ fontFamily: resolvedFont }}
             className={`${
               compactMobile
@@ -475,7 +497,7 @@ export function HeroSection({
             <span>{parts.before}</span>
             <span style={{ color: hp.primaryText }}>{parts.keyword}</span>
             <span>{parts.after}</span>
-          </h1>
+          </HeroHeadingTag>
           {cleanDesc && (
             <p
               className={`mt-4 ${
@@ -598,7 +620,12 @@ export function HeroSection({
               {cleanKicker}
             </p>
           )}
-          <h1
+          <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
             style={{ fontFamily: resolvedFont }}
             className={`${
               compactMobile
@@ -609,7 +636,7 @@ export function HeroSection({
             <span className="font-light">{parts.before}</span>
             <span className="font-extrabold text-white">{parts.keyword}</span>
             <span className="font-light">{parts.after}</span>
-          </h1>
+          </HeroHeadingTag>
           {cleanDesc && (
             <p
               style={{ fontFamily: resolvedFont }}
@@ -657,7 +684,12 @@ export function HeroSection({
             <p className={`text-xs font-semibold tracking-wide mb-5 ${baseMuted}`}>{cleanKicker}</p>
           )}
 
-          <h1
+          <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
             style={{ fontFamily: resolvedFont }}
             className={`${
               compactMobile
@@ -677,7 +709,7 @@ export function HeroSection({
                 </span>
               );
             })}
-          </h1>
+          </HeroHeadingTag>
 
           {cleanDesc && (
             <p
@@ -731,7 +763,12 @@ export function HeroSection({
           <p className={`text-xs font-medium mb-4 ${baseMuted}`}>{cleanKicker}</p>
         )}
 
-        <h1
+        <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
           style={{ fontFamily: resolvedFont }}
           className={`${
             compactMobile
@@ -801,7 +838,7 @@ export function HeroSection({
           </span>
 
           <span>{parts.after}</span>
-        </h1>
+        </HeroHeadingTag>
 
         {cleanDesc && (
           <p
@@ -872,7 +909,12 @@ export function HeroSection({
           </p>
         )}
 
-        <h1
+        <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
           style={{ fontFamily: resolvedFont }}
           className={`${
             compactMobile
@@ -891,7 +933,7 @@ export function HeroSection({
               {line}
             </span>
           ))}
-        </h1>
+        </HeroHeadingTag>
 
         {cleanDesc && (
           <p
@@ -983,7 +1025,12 @@ export function HeroSection({
               {cleanKicker}
             </p>
           )}
-          <h1
+          <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
             style={{ fontFamily: resolvedFont }}
             className={`${
               compactMobile
@@ -992,7 +1039,7 @@ export function HeroSection({
             } font-extrabold tracking-[-0.03em] leading-[1.06] text-balance text-white`}
           >
             {cleanTitle}
-          </h1>
+          </HeroHeadingTag>
           {cleanDesc && (
             <p
               className={`mt-3.5 ${
@@ -1094,7 +1141,12 @@ export function HeroSection({
               </p>
             )}
 
-            <h1
+            <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
               style={{ fontFamily: resolvedFont }}
               className={`${
                 compactMobile
@@ -1123,7 +1175,7 @@ export function HeroSection({
                   </span>
                 );
               })}
-            </h1>
+            </HeroHeadingTag>
 
             {cleanDesc && (
               <p
@@ -1293,7 +1345,12 @@ export function HeroSection({
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -1315,7 +1372,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -1568,7 +1625,12 @@ export function HeroSection({
           </div>
 
           {/* Monumental Sanctuary Title */}
-          <h1
+          <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
             style={{ fontFamily: resolvedFont }}
             className={`${
               compactMobile
@@ -1590,7 +1652,7 @@ export function HeroSection({
               </span>
             )}
             <span>{parts.after}</span>
-          </h1>
+          </HeroHeadingTag>
 
           {/* Sacred Editorial Lead */}
           {cleanDesc && (
@@ -1858,7 +1920,12 @@ export function HeroSection({
               </div>
 
               {/* Bold Patriot Broadside Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -1879,7 +1946,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Heritage Editorial Lead */}
               {cleanDesc && (
@@ -2125,7 +2192,12 @@ export function HeroSection({
               </div>
 
               {/* Commanding Merdeka Display Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -2146,7 +2218,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Proclamation Editorial Lead */}
               {cleanDesc && (
@@ -2427,7 +2499,12 @@ export function HeroSection({
               </div>
 
               {/* Monumental Roman Epigraphic Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -2448,7 +2525,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Apostolic Garamond Lead */}
               {cleanDesc && (
@@ -2703,7 +2780,12 @@ export function HeroSection({
               </div>
 
               {/* Dramatic Parisian Didone Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -2724,7 +2806,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Gazette Prose Lead */}
               {cleanDesc && (
@@ -3005,7 +3087,12 @@ export function HeroSection({
               </div>
 
               {/* Festive Holiday Display Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -3026,7 +3113,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Storybook Holiday Prose Lead */}
               {cleanDesc && (
@@ -3293,7 +3380,12 @@ export function HeroSection({
               </div>
 
               {/* Lush Romantic Editorial Display Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -3314,7 +3406,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Stationery Prose Lead */}
               {cleanDesc && (
@@ -3565,7 +3657,12 @@ export function HeroSection({
               </div>
 
               {/* Crisp European Civic Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -3586,7 +3683,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* European Broadsheet Prose Lead */}
               {cleanDesc && (
@@ -3853,7 +3950,12 @@ export function HeroSection({
               </div>
 
               {/* Solemn Memorial Serif Headline */}
-              <h1
+              <HeroHeadingTag
+              targetSlug={heroTitleTargetSlug}
+              targetTitle={heroTitleTargetNoteTitle}
+              baseUrl={baseUrl}
+              onOpenNote={onOpenNote}
+              en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile
@@ -3875,7 +3977,7 @@ export function HeroSection({
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {/* Elegy Prose Lead */}
               {cleanDesc && (
@@ -4054,6 +4156,9 @@ export function HeroSection({
     onOpenNote,
     onScrollToFeed,
     triggerFeedScroll,
+    heroTitleTargetSlug,
+    heroTitleTargetNoteTitle,
+    baseUrl,
   });
   if (extraTheme) {
     return extraTheme;
@@ -4065,7 +4170,12 @@ export function HeroSection({
       {showKicker && cleanKicker && (
         <p className={`text-xs font-medium mb-3 ${baseMuted}`}>{cleanKicker}</p>
       )}
-      <h1
+      <HeroHeadingTag
+        targetSlug={heroTitleTargetSlug}
+        targetTitle={heroTitleTargetNoteTitle}
+        baseUrl={baseUrl}
+        onOpenNote={onOpenNote}
+        en={en}
         style={{ fontFamily: resolvedFont }}
         className={`${
           compactMobile
@@ -4074,7 +4184,7 @@ export function HeroSection({
         } font-bold tracking-tight leading-[1.15] text-balance ${baseTextPrimary}`}
       >
         {cleanTitle}
-      </h1>
+      </HeroHeadingTag>
       {cleanDesc && (
         <p
           className={`mt-4 ${

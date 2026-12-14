@@ -18,7 +18,7 @@ export const SHORT_SENTENCE_MAX_WORDS = 15;
 function stripMarkdownNoiseForProse(raw: string): string {
   return raw
     .replace(/\r\n/g, '\n')
-    .replace(/:::locked(?:\{[^}]*\})?\s*\n[\s\S]*?\n:::/g, '\n')
+    .replace(/:::(?:locked|widget)(?:\{[^}]*\})?\s*\n[\s\S]*?\n:::/g, '\n')
     .replace(/```[\s\S]*?```/g, '\n')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, ' $1 ')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, ' $1 ')
@@ -58,7 +58,7 @@ export function computeEditorTextStats(rawText: string): EditorTextStats {
 
   const normalizedWithoutLocked = raw
     .replace(/\r\n/g, '\n')
-    .replace(/:::locked(?:\{[^}]*\})?\s*\n[\s\S]*?\n:::/g, '\n');
+    .replace(/:::(?:locked|widget)(?:\{[^}]*\})?\s*\n[\s\S]*?\n:::/g, '\n');
 
   const paragraphs = normalizedWithoutLocked
     .split(/\n\s*\n+/)

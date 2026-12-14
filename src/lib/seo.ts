@@ -3,7 +3,7 @@ import { resolveArticleVisibility } from './articleVisibility';
 import { syncFaviconInHead } from './faviconGenerator';
 import { computeFrontpageCoverSignature } from './frontpageCoverManager';
 import { getOgLocale, getShortLangCode, isEnglishLang, normalizeSiteLanguage } from './i18n';
-import { extractNoteThumbnail, extractPublicTocItemsFromNote } from './markdown';
+import { extractNoteThumbnail, extractPublicTocItemsFromNote, extractWidgetBlocks } from './markdown';
 import { buildArticleSocialCopy, buildFrontpageSocialCopy } from './socialSeoCopy';
 
 export const TAG_INDEX_MIN_NOTES = 3;
@@ -676,6 +676,37 @@ export function applyAutoSeo(
           name: item.text,
           url: `${canonicalUrl}#${item.id}`,
         })),
+      });
+    }
+
+    const widgetBlocks = extractWidgetBlocks(note.contentMd);
+    if (widgetBlocks.length > 0) {
+      widgetBlocks.forEach((widget, idx) => {
+        const rawCategory = (widget.schemaType || '').trim();
+        const applicationCategory =
+          rawCategory && rawCategory !== 'WebApplication' ? rawCategory : 'UtilitiesApplication';
+        graphNodes.push({
+          '@type': 'WebApplication',
+          '@id': `${canonicalUrl}#widget-${widget.id || idx + 1}`,
+          name: widget.title || note.title,
+          url: canonicalUrl,
+          mainEntityOfPage: canonicalUrl,
+          applicationCategory,
+          operatingSystem: 'All',
+          browserRequirements: 'Requires JavaScript',
+          inLanguage: resolvedLang,
+          isAccessibleForFree: true,
+          offers: {
+            '@type': 'Offer',
+            price: '0',
+            priceCurrency: en ? 'USD' : 'IDR',
+          },
+          author: {
+            '@type': 'Person',
+            name: note.author || siteAuthor,
+          },
+          publisher: publisherObj,
+        });
       });
     }
 

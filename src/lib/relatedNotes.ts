@@ -25,7 +25,7 @@ const STOPWORDS = new Set([
 
 function stripLockedAndMarkup(raw: string): string {
   return String(raw || '')
-    .replace(/^:::locked[^\n]*\n[\s\S]*?^:::\s*$/gm, ' ')
+    .replace(/^:::(?:locked|widget)[^\n]*\n[\s\S]*?^:::\s*$/gm, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`[^`]+`/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')

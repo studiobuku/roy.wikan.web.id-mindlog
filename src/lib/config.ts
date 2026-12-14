@@ -31,6 +31,10 @@ import {
   createDefaultCustomSnippetsConfig,
   normalizeCustomSnippetsConfig,
 } from './customSnippets';
+import {
+  normalizeHeroTitleMode,
+  normalizeHeroTitleRotationInterval,
+} from './heroAutoHeadline';
 import { isValidHeroFont, isValidHeroStyle, normalizeHexColor } from './heroThemes';
 import {
   isValidLogoFont,
@@ -145,6 +149,8 @@ const DEFAULT_CONFIG: DevLogConfig = {
     title: 'Mind Log',
     logoText: 'Mind Log',
     heroTitle: DEFAULT_HERO_TITLE_ID,
+    heroTitleMode: 'manual',
+    heroTitleRotationInterval: '1h',
     description: DEFAULT_SITE_DESC_ID,
     author: 'Developer Owner',
     baseUrl: '',
@@ -475,6 +481,18 @@ export function getRuntimeConfig(): DevLogConfig {
       ...(overrideCfg.site || {}),
       logoText: resolvedLogoText,
       heroTitle: resolvedHeroTitle,
+      heroTitleMode: normalizeHeroTitleMode(
+        overrideCfg.site?.heroTitleMode ??
+          remoteCacheCfg.site?.heroTitleMode ??
+          globalCfg.site?.heroTitleMode ??
+          DEFAULT_CONFIG.site.heroTitleMode
+      ),
+      heroTitleRotationInterval: normalizeHeroTitleRotationInterval(
+        overrideCfg.site?.heroTitleRotationInterval ??
+          remoteCacheCfg.site?.heroTitleRotationInterval ??
+          globalCfg.site?.heroTitleRotationInterval ??
+          DEFAULT_CONFIG.site.heroTitleRotationInterval
+      ),
       description: resolvedDescription,
       language: resolvedLanguage,
       palette: isValidPaletteId(rawPalette) ? rawPalette : DEFAULT_CONFIG.site.palette,
@@ -816,6 +834,10 @@ export function exportConfigJsContent(cfg: DevLogConfig): string {
       title: cfg.site.title,
       logoText: cfg.site.logoText,
       heroTitle: cfg.site.heroTitle,
+      heroTitleMode: normalizeHeroTitleMode(cfg.site.heroTitleMode),
+      heroTitleRotationInterval: normalizeHeroTitleRotationInterval(
+        cfg.site.heroTitleRotationInterval
+      ),
       description: cfg.site.description,
       author: cfg.site.author,
       baseUrl: currentOrigin && cfg.site.baseUrl === currentOrigin ? '' : cfg.site.baseUrl,

@@ -2,8 +2,10 @@ import {
   AlertTriangle,
   AlignLeft,
   Bold,
+  Calculator,
   ClipboardPaste,
   Code2,
+  Cpu,
   Eye,
   FileText,
   Heading2,
@@ -36,8 +38,10 @@ import { compressImageToWebP } from '../lib/imageCompressor';
 import {
   RESERVED_SEO_SLUGS,
   buildLockedBlockMarkup,
+  buildWidgetBlockMarkup,
   calculateReadingTime,
   countLockedBlocks,
+  countWidgetBlocks,
   extractPublicExcerpt,
   extractPublicImages,
   inspectBodyHeadingsH1,
@@ -52,6 +56,11 @@ import {
   suggestSmartTagsFromContent,
   type MeasuredImageCandidate,
 } from '../lib/markdown';
+import {
+  buildPocSeoArticleDraft,
+  WIDGET_POC_PRESETS,
+  type WidgetPocPreset,
+} from '../lib/widgetPocPresets';
 import {
   cleanAndFormatText,
   detectPasteSource,
@@ -76,6 +85,7 @@ import type {
   SiteLanguage,
   VisibilityRuleMode,
 } from '../types/note';
+import { InteractiveWidgetCard } from './InteractiveWidgetCard';
 import { LockedBlockCard } from './LockedBlockCard';
 
 interface NoteEditorProps {
@@ -246,6 +256,25 @@ export function NoteEditor({
     null
   );
   const [encrypting, setEncrypting] = useState(false);
+
+  // Interactive Widget Modal State (Opsi 1: Sandboxed Widget Block)
+  const [widgetModalOpen, setWidgetModalOpen] = useState(false);
+  const [widgetTitle, setWidgetTitle] = useState(() =>
+    isEnglishLang(language) ? WIDGET_POC_PRESETS[0].titleEn : WIDGET_POC_PRESETS[0].titleId
+  );
+  const [widgetHeight, setWidgetHeight] = useState<number>(WIDGET_POC_PRESETS[0].height);
+  const [widgetSchemaType, setWidgetSchemaType] = useState<string>(WIDGET_POC_PRESETS[0].schemaType);
+  const [widgetCode, setWidgetCode] = useState<string>(WIDGET_POC_PRESETS[0].code);
+  const [selectedPocId, setSelectedPocId] = useState<WidgetPocPreset['id']>(
+    WIDGET_POC_PRESETS[0].id
+  );
+  const [widgetBlockId, setWidgetBlockId] = useState<string>(
+    WIDGET_POC_PRESETS[0].blockId || `${WIDGET_POC_PRESETS[0].id}-poc`
+  );
+  const [widgetSelectionRange, setWidgetSelectionRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
 
   const formRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -481,6 +510,73 @@ export function NoteEditor({
     } finally {
       setEncrypting(false);
     }
+  };
+
+  const handleOpenWidgetModal = () => {
+    const el = textareaRef.current;
+    if (el) {
+      setWidgetSelectionRange({ start: el.selectionStart, end: el.selectionEnd });
+    } else {
+      setWidgetSelectionRange(null);
+    }
+    setWidgetModalOpen(true);
+  };
+
+  const handleLoadWidgetPreset = (preset: WidgetPocPreset) => {
+    setSelectedPocId(preset.id);
+    setWidgetBlockId(preset.blockId || `${preset.id}-poc`);
+    setWidgetTitle(en ? preset.titleEn : preset.titleId);
+    setWidgetHeight(preset.height);
+    setWidgetSchemaType(preset.schemaType);
+    setWidgetCode(preset.code);
+  };
+
+  const handleInsertWidgetBlock = () => {
+    if (!widgetCode.trim()) {
+      setFeedback({
+        type: 'error',
+        text: en
+          ? 'Widget HTML/CSS/JS code cannot be empty.'
+          : 'Kode HTML/CSS/JS widget tidak boleh kosong.',
+      });
+      return;
+    }
+    const markup = `\n${buildWidgetBlockMarkup({
+      id: widgetBlockId,
+      title: widgetTitle,
+      height: widgetHeight,
+      schemaType: widgetSchemaType,
+      htmlCode: widgetCode,
+      en,
+    })}\n`;
+    insertAtCursor(markup, widgetSelectionRange || undefined);
+    setWidgetModalOpen(false);
+    setFeedback({
+      type: 'info',
+      text: en
+        ? 'Sandboxed interactive widget inserted. Switch to Preview tab to test it live.'
+        : 'Blok widget interaktif terisolasi disisipkan. Buka tab Pratinjau untuk mengujinya langsung.',
+    });
+  };
+
+  const handleLoadFullPocSeoArticle = (preset: WidgetPocPreset) => {
+    const draft = buildPocSeoArticleDraft(preset, en);
+    setTitle(draft.title);
+    if (!manualSlug) {
+      setSlug(slugifyTitle(draft.title));
+    }
+    if (tags.length === 0) {
+      setTags(draft.tags);
+    }
+    commitContentChange(draft.contentMd, 0, 0, { discrete: true });
+    setWidgetModalOpen(false);
+    setEditorTab('preview');
+    setFeedback({
+      type: 'info',
+      text: en
+        ? 'Loaded complete SEO + AdSense PoC article with live interactive tool. Try changing inputs or downloading the .xlsx file right here!'
+        : 'Artikel PoC SEO + AdSense lengkap beserta alat interaktif dimuat. Coba ubah angka atau klik download .xlsx langsung di Pratinjau ini!',
+    });
   };
 
   const liveFormatResult = useMemo(
@@ -1869,6 +1965,21 @@ export function NoteEditor({
               <span>{en ? 'Lock Section (Padlock)' : 'Kunci Bagian (Gembok)'}</span>
             </button>
 
+            {/* Tombol Sisipkan Widget Interaktif (Opsi 1 — Kalkulator / Converter / Excel JS) */}
+            <button
+              type="button"
+              onClick={handleOpenWidgetModal}
+              title={
+                en
+                  ? 'Insert an isolated interactive tool block (calculator, converter, or JS Excel generator) with SEO & AdSense safety'
+                  : 'Sisipkan blok alat interaktif terisolasi (kalkulator, converter, atau generator Excel JS) yang aman untuk SEO & AdSense'
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-500 transition-colors whitespace-nowrap"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>{en ? 'Interactive Tool (PoC)' : 'Widget Alat JS (PoC)'}</span>
+            </button>
+
             {/* Link ke Tahap 3 — Poles & Sunting Draf Artikel Hasil AI (khusus saat mengedit artikel yang sudah ada) */}
             {isEditing && onOpenStage3Polish && (
               <>
@@ -2049,8 +2160,8 @@ export function NoteEditor({
               </span>
               <span>
                 {en
-                  ? `${countLockedBlocks(contentMd)} locked blocks · Est. ${calculateReadingTime(contentMd)} min read`
-                  : `${countLockedBlocks(contentMd)} blok terkunci · Estimasi ${calculateReadingTime(contentMd)} menit baca`}
+                  ? `${countLockedBlocks(contentMd)} locked · ${countWidgetBlocks(contentMd)} interactive widgets · Est. ${calculateReadingTime(contentMd)} min read`
+                  : `${countLockedBlocks(contentMd)} blok terkunci · ${countWidgetBlocks(contentMd)} widget interaktif · Estimasi ${calculateReadingTime(contentMd)} menit baca`}
               </span>
             </div>
           </div>
@@ -2068,6 +2179,13 @@ export function NoteEditor({
                       key={`${seg.lockedBlock.id}-${idx}`}
                       block={seg.lockedBlock}
                       language={language}
+                    />
+                  ) : seg.type === 'widget' && seg.widgetBlock ? (
+                    <InteractiveWidgetCard
+                      key={`${seg.widgetBlock.id}-${idx}`}
+                      block={seg.widgetBlock}
+                      language={language}
+                      isDark={isDark}
                     />
                   ) : (
                     <div
@@ -2642,6 +2760,174 @@ export function NoteEditor({
                       : en
                       ? 'Insert into Editor'
                       : 'Sisipkan ke Editor'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Widget Interaktif Terisolasi (Opsi 1 PoC) */}
+      {widgetModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Cpu className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {en
+                      ? 'Insert Isolated Interactive Widget (Option 1 PoC)'
+                      : 'Sisipkan Widget Alat Interaktif Terisolasi (PoC Opsi 1)'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {en
+                    ? 'Runs inside a sandboxed iframe with theme sync & zero-CLS auto-height. Excluded from meta snippets, TOC, and mid-article ad splits, while automatically emitting WebApplication JSON-LD.'
+                    : 'Berjalan di dalam kotak terisolasi (sandboxed iframe) dengan sinkron tema & tinggi otomatis anti-CLS. Kode JS diabaikan dari cuplikan meta, TOC, dan pemecah iklan tengah artikel, serta otomatis menambahkan Schema WebApplication.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWidgetModalOpen(false)}
+                aria-label={en ? 'Close' : 'Tutup'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Pilihan Preset PoC Jenius */}
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {en
+                  ? 'Ready-to-Run Proof of Concept Presets (Zero External CDN):'
+                  : 'Preset Proof of Concept Siap Uji (Tanpa CDN Eksternal):'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {WIDGET_POC_PRESETS.map((preset) => {
+                  const active = selectedPocId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleLoadWidgetPreset(preset)}
+                      className={`text-left p-3 rounded-xl border transition-colors ${
+                        active
+                          ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30'
+                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {en ? preset.labelEn : preset.labelId}
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                        {en ? preset.descriptionEn : preset.descriptionId}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Pengaturan Metadata & Schema Widget */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {en ? 'Widget Header Title' : 'Judul Header Alat'}
+                </label>
+                <input
+                  type="text"
+                  value={widgetTitle}
+                  onChange={(e) => setWidgetTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {en ? 'Initial Height (px)' : 'Tinggi Awal (px)'}
+                </label>
+                <input
+                  type="number"
+                  min={220}
+                  max={1600}
+                  value={widgetHeight}
+                  onChange={(e) => setWidgetHeight(Number(e.target.value) || 520)}
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {en ? 'Schema.org Category' : 'Kategori Schema.org'}
+                </label>
+                <select
+                  value={widgetSchemaType}
+                  onChange={(e) => setWidgetSchemaType(e.target.value)}
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="UtilitiesApplication">UtilitiesApplication</option>
+                  <option value="FinancialProduct">FinancialProduct</option>
+                  <option value="BusinessApplication">BusinessApplication</option>
+                  <option value="EducationalApplication">EducationalApplication</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Kode HTML + CSS + JS Widget */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {en
+                  ? 'Widget Code (HTML + <style> + <script>)'
+                  : 'Kode Widget (HTML + <style> + <script>)'}
+              </label>
+              <textarea
+                rows={11}
+                value={widgetCode}
+                onChange={(e) => setWidgetCode(e.target.value)}
+                spellCheck={false}
+                className="w-full p-3 text-xs font-mono leading-relaxed rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            {/* Aksi Modal */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen =
+                    WIDGET_POC_PRESETS.find((p) => p.id === selectedPocId) || WIDGET_POC_PRESETS[0];
+                  handleLoadFullPocSeoArticle(chosen);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {en
+                    ? 'Load Full SEO + AdSense PoC Article & Preview'
+                    : 'Muat Artikel PoC SEO Lengkap + Buka Pratinjau'}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setWidgetModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {en ? 'Cancel' : 'Batal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleInsertWidgetBlock}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
+                >
+                  {en ? 'Insert Widget into Article' : 'Sisipkan Widget ke Artikel'}
                 </button>
               </div>
             </div>

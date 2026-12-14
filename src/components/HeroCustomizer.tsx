@@ -34,6 +34,10 @@ interface HeroCustomizerProps {
   storage?: StorageAdapter;
   compact?: boolean;
   standalone?: boolean;
+  previewHeroTitle?: string;
+  previewHeroTargetSlug?: string;
+  previewHeroTargetNoteTitle?: string;
+  onOpenNote?: (slug: string) => void;
   onUpdateHero: (
     patch: Partial<
       Pick<
@@ -569,6 +573,10 @@ export function HeroCustomizer({
   storage,
   compact = false,
   standalone = false,
+  previewHeroTitle,
+  previewHeroTargetSlug,
+  previewHeroTargetNoteTitle,
+  onOpenNote,
   onUpdateHero,
 }: HeroCustomizerProps) {
   const en = isEnglishLang(site.language);
@@ -610,9 +618,11 @@ export function HeroCustomizer({
     THEME_PALETTES.find((p) => p.id === site.palette) || THEME_PALETTES[0];
   const previewCanvasHex = previewDark ? previewPaletteDef.darkCanvas : previewPaletteDef.lightCanvas;
 
+  const effectivePreviewHeroTitle = (previewHeroTitle || '').trim() || site.heroTitle;
+
   // Quick-pick phrases from current heroTitle
   const titleWordChips = useMemo(() => {
-    const words = (site.heroTitle || '').trim().split(/\s+/).filter(Boolean);
+    const words = (effectivePreviewHeroTitle || '').trim().split(/\s+/).filter(Boolean);
     const chips: string[] = [];
     for (let i = 0; i < words.length; i++) {
       if (words[i].length >= 3) chips.push(words[i]);
@@ -621,7 +631,7 @@ export function HeroCustomizer({
       }
     }
     return Array.from(new Set(chips)).slice(0, 6);
-  }, [site.heroTitle]);
+  }, [effectivePreviewHeroTitle]);
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -860,7 +870,11 @@ export function HeroCustomizer({
             style={{ backgroundColor: previewCanvasHex }}
           >
             <HeroSection
-              heroTitle={site.heroTitle}
+              heroTitle={effectivePreviewHeroTitle}
+              heroTitleTargetSlug={previewHeroTargetSlug}
+              heroTitleTargetNoteTitle={previewHeroTargetNoteTitle}
+              baseUrl={site.baseUrl}
+              onOpenNote={onOpenNote}
               description={site.description}
               kickerText={resolvedPreviewKicker}
               showKicker={site.showHeroKicker !== false}

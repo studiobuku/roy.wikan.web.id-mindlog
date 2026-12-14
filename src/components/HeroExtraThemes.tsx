@@ -1,6 +1,7 @@
 import { ArrowRight } from 'lucide-react';
 import type { HeroHighlightSplit, HarmonizedHeroPalette } from '../lib/heroThemes';
 import type { HeroStyleId } from '../types/note';
+import { HeroHeadingTag } from './HeroHeadingTag';
 
 export interface HeroExtraNoteSnippet {
   title: string;
@@ -33,6 +34,9 @@ export interface HeroExtraThemeProps {
   onOpenNote?: (slug: string) => void;
   onScrollToFeed?: () => void;
   triggerFeedScroll: () => void;
+  heroTitleTargetSlug?: string;
+  heroTitleTargetNoteTitle?: string;
+  baseUrl?: string;
 }
 
 export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
@@ -60,6 +64,9 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
     onOpenNote,
     onScrollToFeed,
     triggerFeedScroll,
+    heroTitleTargetSlug,
+    heroTitleTargetNoteTitle,
+    baseUrl,
   } = props;
 
   // 20. Idul Fitri (Emerald Ketupat, Rub el Hizb 8-Point Star & Gold, El Messiri & Amiri)
@@ -165,7 +172,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.8rem]' : 'text-3xl sm:text-5xl lg:text-[3.3rem]'
@@ -181,7 +193,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -404,7 +416,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.85rem]' : 'text-3xl sm:text-5xl lg:text-[3.4rem]'
@@ -420,7 +437,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -635,7 +652,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.8rem]' : 'text-3xl sm:text-5xl lg:text-[3.3rem]'
@@ -651,7 +673,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -864,7 +886,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.8rem]' : 'text-3xl sm:text-5xl lg:text-[3.3rem]'
@@ -880,7 +907,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -1090,7 +1117,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.75rem]' : 'text-3xl sm:text-5xl lg:text-[3.2rem]'
@@ -1110,7 +1142,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -1299,7 +1331,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.8rem]' : 'text-3xl sm:text-5xl lg:text-[3.3rem]'
@@ -1315,7 +1352,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -1523,7 +1560,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.85rem]' : 'text-3xl sm:text-5xl lg:text-[3.45rem]'
@@ -1539,7 +1581,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -1730,7 +1772,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.75rem]' : 'text-3xl sm:text-5xl lg:text-[3.2rem]'
@@ -1746,7 +1793,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -1944,7 +1991,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.85rem]' : 'text-3xl sm:text-5xl lg:text-[3.4rem]'
@@ -1960,7 +2012,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -2151,7 +2203,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.85rem]' : 'text-3xl sm:text-5xl lg:text-[3.35rem]'
@@ -2167,7 +2224,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -2349,7 +2406,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.85rem]' : 'text-3xl sm:text-5xl lg:text-[3.45rem]'
@@ -2365,7 +2427,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -2548,7 +2610,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.75rem]' : 'text-3xl sm:text-5xl lg:text-[3.2rem]'
@@ -2564,7 +2631,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -2742,7 +2809,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 </p>
               )}
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.85rem]' : 'text-3xl sm:text-5xl lg:text-[3.45rem]'
@@ -2758,7 +2830,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -2907,7 +2979,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 </p>
               )}
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-xl' : 'text-2xl sm:text-4xl lg:text-[2.65rem]'
@@ -2927,7 +3004,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -3080,7 +3157,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.7rem]' : 'text-3xl sm:text-4xl lg:text-[3rem]'
@@ -3096,7 +3178,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p
@@ -3271,7 +3353,12 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                 )}
               </div>
 
-              <h1
+              <HeroHeadingTag
+                targetSlug={heroTitleTargetSlug}
+                targetTitle={heroTitleTargetNoteTitle}
+                baseUrl={baseUrl}
+                onOpenNote={onOpenNote}
+                en={en}
                 style={{ fontFamily: resolvedFont }}
                 className={`${
                   compactMobile ? 'text-[1.75rem]' : 'text-3xl sm:text-5xl lg:text-[3.15rem]'
@@ -3290,7 +3377,7 @@ export function renderExtraHeroTheme(props: HeroExtraThemeProps) {
                   </span>
                 )}
                 <span>{parts.after}</span>
-              </h1>
+              </HeroHeadingTag>
 
               {cleanDesc && (
                 <p

@@ -180,6 +180,9 @@ export type HeroFontId =
   | 'jakarta'
   | 'mono';
 
+export type HeroTitleMode = 'manual' | 'auto-article-quote';
+export type HeroTitleRotationInterval = '30s' | '5m' | '1h' | '24h' | 'per-visit';
+
 export type ThemePaletteId =
   | 'professional'
   | 'geeky'
@@ -335,6 +338,8 @@ export interface DevLogConfig {
     title: string;
     logoText: string;
     heroTitle: string;
+    heroTitleMode?: HeroTitleMode;
+    heroTitleRotationInterval?: HeroTitleRotationInterval;
     description: string;
     author: string;
     baseUrl: string;
@@ -418,10 +423,20 @@ export interface LockedBlock {
   rawBlock: string;
 }
 
+export interface WidgetBlock {
+  id: string;
+  title: string;
+  height: number;
+  schemaType: string;
+  payload: string;
+  rawBlock: string;
+}
+
 export interface ContentSegment {
-  type: 'markdown' | 'locked';
+  type: 'markdown' | 'locked' | 'widget';
   content: string;
   lockedBlock?: LockedBlock;
+  widgetBlock?: WidgetBlock;
 }
 
 export interface CrawlerBreakdown {

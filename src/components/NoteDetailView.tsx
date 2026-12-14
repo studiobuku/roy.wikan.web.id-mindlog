@@ -37,6 +37,7 @@ import { ArticleTocCard } from './ArticleTocCard';
 import { HeroArticleAdBox } from './HeroArticleAdBox';
 import { ImageLightbox, type LightboxImageItem } from './ImageLightbox';
 import { InlineRelatedNotesBox } from './InlineRelatedNotesBox';
+import { InteractiveWidgetCard } from './InteractiveWidgetCard';
 import { LockedBlockCard } from './LockedBlockCard';
 import { ShareBar } from './ShareBar';
 
@@ -349,17 +350,23 @@ export function NoteDetailView({
       }
     }
 
-    // Fallback untuk artikel yang memiliki beberapa segmen (misal Markdown + Locked Block)
+    // Fallback untuk artikel yang memiliki beberapa segmen (misal Markdown + Locked/Widget Block)
     const mdIndices = base
       .map((item, idx) => (item.seg.type === 'markdown' ? idx : -1))
       .filter((idx) => idx >= 0);
 
     if (mdIndices.length > 0 && base.length >= 2) {
       if (wantInlineRelated) {
-        base[mdIndices[0]].insertAfterType = 'related';
+        const relTarget = mdIndices.length > 1 ? mdIndices[1] : mdIndices[0];
+        base[relTarget].insertAfterType = 'related';
       }
       if (wantMidAd && totalPublicWords >= 120) {
-        const adTargetIdx = mdIndices.length > 1 ? mdIndices[1] : mdIndices[0];
+        const adTargetIdx =
+          mdIndices.length > 2
+            ? mdIndices[2]
+            : mdIndices.length > 1
+            ? mdIndices[1]
+            : mdIndices[0];
         if (!base[adTargetIdx].insertAfterType) {
           base[adTargetIdx].insertAfterType = 'midAd';
         }
@@ -716,6 +723,16 @@ export function NoteDetailView({
                       />
                     );
                   }
+                  if (seg.type === 'widget' && seg.widgetBlock) {
+                    return (
+                      <InteractiveWidgetCard
+                        key={`${seg.widgetBlock.id}-${idx}`}
+                        block={seg.widgetBlock}
+                        language={config.site.language}
+                        isDark={resolvedDark}
+                      />
+                    );
+                  }
                   if (chunks && chunks.length > 0) {
                     return (
                       <div key={`md-split-${idx}`} className="space-y-2">
@@ -816,6 +833,16 @@ export function NoteDetailView({
                       key={`${seg.lockedBlock.id}-${idx}`}
                       block={seg.lockedBlock}
                       language={config.site.language}
+                    />
+                  );
+                }
+                if (seg.type === 'widget' && seg.widgetBlock) {
+                  return (
+                    <InteractiveWidgetCard
+                      key={`${seg.widgetBlock.id}-${idx}`}
+                      block={seg.widgetBlock}
+                      language={config.site.language}
+                      isDark={resolvedDark}
                     />
                   );
                 }

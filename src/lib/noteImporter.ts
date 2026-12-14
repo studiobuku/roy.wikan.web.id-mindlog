@@ -680,17 +680,21 @@ function parseMarkdownSourceToCandidates(
   return { candidates };
 }
 
-function hasUnclosedLockedBlock(contentMd: string): boolean {
+function hasUnclosedDirectiveBlock(contentMd: string): 'locked' | 'widget' | null {
   const lines = String(contentMd || '').replace(/\r\n/g, '\n').split('\n');
-  let insideLocked = false;
+  let insideBlock: 'locked' | 'widget' | null = null;
   for (const line of lines) {
-    if (!insideLocked && /^:::locked(?:\{[^}]*\})?\s*$/.test(line.trim())) {
-      insideLocked = true;
-    } else if (insideLocked && /^:::\s*$/.test(line.trim())) {
-      insideLocked = false;
+    const trimmed = line.trim();
+    if (!insideBlock) {
+      const m = trimmed.match(/^:::(locked|widget)(?:\{[^}]*\})?\s*$/);
+      if (m) {
+        insideBlock = m[1] as 'locked' | 'widget';
+      }
+    } else if (/^:::\s*$/.test(trimmed)) {
+      insideBlock = null;
     }
   }
-  return insideLocked;
+  return insideBlock;
 }
 
 function normalizeTagList(rawTags: unknown): string[] {
@@ -1032,11 +1036,18 @@ export function parseAndVerifyImportInputs(
       );
     }
 
-    if (contentMd && hasUnclosedLockedBlock(contentMd)) {
+    const unclosedBlock = contentMd ? hasUnclosedDirectiveBlock(contentMd) : null;
+    if (unclosedBlock === 'locked') {
       errors.push(
         en
           ? 'Malformed encryption block: found :::locked{...} opener without closing ::: line.'
           : 'Blok enkripsi rusak: ditemukan pembuka :::locked{...} tanpa penutup :::.'
+      );
+    } else if (unclosedBlock === 'widget') {
+      errors.push(
+        en
+          ? 'Malformed interactive widget block: found :::widget{...} opener without closing ::: line.'
+          : 'Blok widget interaktif rusak: ditemukan pembuka :::widget{...} tanpa penutup :::.'
       );
     }
 

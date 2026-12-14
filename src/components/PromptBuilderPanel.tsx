@@ -1,10 +1,12 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Calculator,
   Check,
   CheckSquare,
   Clock,
   Copy,
+  Cpu,
   Download,
   Edit3,
   Feather,
@@ -13,6 +15,7 @@ import {
   RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   Wand2,
@@ -36,6 +39,9 @@ interface PromptBuilderDraft {
   ruleSeoEeat: boolean;
   ruleNoH1: boolean;
   ruleSingleMdFile: boolean;
+  ruleHelpfulDepthFaq: boolean;
+  ruleHelpfulMinWords: number;
+  ruleVisitorNeedsSection: boolean;
   humanTouchEnabled: boolean;
   humanFirstHandExp: boolean;
   humanAiCadence: boolean;
@@ -75,6 +81,33 @@ interface PromptBuilderDraft {
   stage3DirectCopyNoWrapper: boolean;
   stage3SelectedNoteSlug: string;
   stage3RecentNoteSlugs: string[];
+  widgetTargetMode: 'aistudio-button' | 'markdown-block' | 'both';
+  widgetToolCategory: string;
+  widgetToolName: string;
+  widgetToolId: string;
+  widgetSeoKeyword: string;
+  widgetTargetAudience: string;
+  widgetInputsSpec: string;
+  widgetFormulaSpec: string;
+  widgetOutputKpi: boolean;
+  widgetOutputChartBar: boolean;
+  widgetOutputTable: boolean;
+  widgetOutputCopyBtn: boolean;
+  widgetOutputXlsxExport: boolean;
+  widgetSchemaType: string;
+  widgetInitialHeight: number;
+  widgetLanguage: string;
+  widgetIncludeSeoArticle: boolean;
+  widgetIncludeVisitorNeeds: boolean;
+  widgetRuleSandboxTheme: boolean;
+  widgetRuleNoExternalCdn: boolean;
+  widgetRulePureOoxmlXlsx: boolean;
+  widgetRuleSeoAdsenseGuard: boolean;
+  widgetEnableVariableSliders: boolean;
+  widgetSliderVariablesSpec: string;
+  widgetSliderImpactNarration: boolean;
+  widgetSliderScenarioPresets: boolean;
+  widgetSliderSensitivityMatrix: boolean;
 }
 
 export interface Stage3PolishRequest {
@@ -89,6 +122,7 @@ interface PromptBuilderPanelProps {
   onBack: () => void;
   onBackToEditor?: () => void;
   onOpenNoteInEditor?: (note: Note) => void;
+  onOpenWidgetEditor?: () => void;
   onOpenImport: () => void;
   stage3Preset?: Stage3PolishRequest | null;
   notes?: Note[];
@@ -110,6 +144,9 @@ const DEFAULT_DRAFT: PromptBuilderDraft = {
   ruleSeoEeat: true,
   ruleNoH1: true,
   ruleSingleMdFile: true,
+  ruleHelpfulDepthFaq: true,
+  ruleHelpfulMinWords: 800,
+  ruleVisitorNeedsSection: true,
   humanTouchEnabled: false,
   humanFirstHandExp: true,
   humanAiCadence: true,
@@ -149,6 +186,36 @@ const DEFAULT_DRAFT: PromptBuilderDraft = {
   stage3DirectCopyNoWrapper: true,
   stage3SelectedNoteSlug: '',
   stage3RecentNoteSlugs: [],
+  widgetTargetMode: 'both',
+  widgetToolCategory: 'Kombinasi (Kalkulator + Konverter + Export .xlsx)',
+  widgetToolName: 'Kalkulator HPP, Break-Even Point & Margin Profit UMKM + Template Excel (.xlsx)',
+  widgetToolId: 'kalkulator-hpp-umkm',
+  widgetSeoKeyword: 'cara menghitung hpp dan margin keuntungan usaha',
+  widgetTargetAudience: 'pemilik UMKM, penjual online shop, dan pelaku usaha kuliner',
+  widgetInputsSpec:
+    'Modal bahan baku, biaya kemasan per unit, biaya tenaga kerja & operasional, jumlah unit produksi, biaya admin marketplace (%), dan target margin keuntungan (%)',
+  widgetFormulaSpec:
+    'HPP/unit = Total Biaya Produksi / Jumlah Unit; Harga Jual Ideal = HPP / (1 - (Margin% + BiayaAdmin%)/100); Laba Bersih/unit = Harga Jual - HPP - Biaya Admin; BEP Unit = Biaya Tetap / (Harga Jual - Biaya Variabel/unit)',
+  widgetOutputKpi: true,
+  widgetOutputChartBar: true,
+  widgetOutputTable: true,
+  widgetOutputCopyBtn: true,
+  widgetOutputXlsxExport: true,
+  widgetSchemaType: 'BusinessApplication',
+  widgetInitialHeight: 600,
+  widgetLanguage: 'Bahasa Indonesia',
+  widgetIncludeSeoArticle: true,
+  widgetIncludeVisitorNeeds: true,
+  widgetRuleSandboxTheme: true,
+  widgetRuleNoExternalCdn: true,
+  widgetRulePureOoxmlXlsx: true,
+  widgetRuleSeoAdsenseGuard: true,
+  widgetEnableVariableSliders: true,
+  widgetSliderVariablesSpec:
+    'Modal bahan baku, biaya kemasan per unit, biaya admin marketplace (%), target margin keuntungan (%)',
+  widgetSliderImpactNarration: true,
+  widgetSliderScenarioPresets: true,
+  widgetSliderSensitivityMatrix: true,
 };
 
 const QUICK_LANGUAGES = ['Bahasa Indonesia', 'English', 'Basa Jawa', 'Bahasa Melayu'];
@@ -206,10 +273,961 @@ const STAGE3_IMAGE_SOURCE_OPTIONS = [
   'cukup beri saran penempatan & deskripsi gambar (tanpa URL acak)',
 ];
 
+const WIDGET_TOOL_CATEGORIES = [
+  'Kombinasi (Kalkulator + Konverter + Export .xlsx)',
+  'Simulasi Mortgage / Kredit / Properti',
+  'Kalkulator Finansial / Bisnis / Pajak',
+  'Kalkulator Asuransi / Hukum / Investasi & Energi',
+  'Konverter Satuan / Unit Converter Multi-Skala',
+  'Generator Template Excel (.xlsx) Berumus Aktif',
+  'Kalkulator Kesehatan / Edukasi / Teknik',
+];
+
+type WidgetCountryCode =
+  | 'USA'
+  | 'AU'
+  | 'NZ'
+  | 'UK'
+  | 'CA'
+  | 'HK'
+  | 'CH'
+  | 'BE'
+  | 'DE'
+  | 'FR'
+  | 'SE'
+  | 'ES'
+  | 'SG'
+  | 'ID'
+  | 'GLOBAL';
+
+type WidgetNicheCode =
+  | 'mortgage'
+  | 'tax'
+  | 'credit-invest'
+  | 'insurance-legal'
+  | 'auto-energy'
+  | 'b2b-ecom';
+
+const WIDGET_COUNTRY_FILTERS: Array<{
+  code: 'ALL' | WidgetCountryCode;
+  labelId: string;
+  labelEn: string;
+}> = [
+  { code: 'ALL', labelId: 'Semua Negara (14 Market + Global)', labelEn: 'All Markets (14 Countries + Global)' },
+  { code: 'USA', labelId: 'USA States', labelEn: 'USA States' },
+  { code: 'AU', labelId: 'Australia', labelEn: 'Australia' },
+  { code: 'NZ', labelId: 'New Zealand (NZ)', labelEn: 'New Zealand (NZ)' },
+  { code: 'UK', labelId: 'United Kingdom (UK)', labelEn: 'United Kingdom (UK)' },
+  { code: 'CA', labelId: 'Canada', labelEn: 'Canada' },
+  { code: 'HK', labelId: 'Hong Kong', labelEn: 'Hong Kong' },
+  { code: 'CH', labelId: 'Switzerland', labelEn: 'Switzerland' },
+  { code: 'BE', labelId: 'Belgium', labelEn: 'Belgium' },
+  { code: 'DE', labelId: 'Germany', labelEn: 'Germany' },
+  { code: 'FR', labelId: 'France', labelEn: 'France' },
+  { code: 'SE', labelId: 'Sweden', labelEn: 'Sweden' },
+  { code: 'ES', labelId: 'Spain', labelEn: 'Spain' },
+  { code: 'SG', labelId: 'Singapore', labelEn: 'Singapore' },
+  { code: 'ID', labelId: 'Indonesia', labelEn: 'Indonesia' },
+  { code: 'GLOBAL', labelId: 'Global Tier-1 (SaaS / Wealth)', labelEn: 'Global Tier-1 (SaaS / Wealth)' },
+];
+
+const WIDGET_NICHE_FILTERS: Array<{
+  code: 'ALL' | WidgetNicheCode;
+  labelId: string;
+  labelEn: string;
+}> = [
+  { code: 'ALL', labelId: 'Semua Niche CPC Tinggi', labelEn: 'All High-CPC Niches' },
+  { code: 'mortgage', labelId: 'Mortgage, KPR & Properti', labelEn: 'Mortgage & Real Estate' },
+  { code: 'tax', labelId: 'Pajak & Take-Home Pay', labelEn: 'Income Tax & Payroll' },
+  { code: 'credit-invest', labelId: 'Kredit, Hutang & Investasi', labelEn: 'Debt, Credit & Retirement' },
+  { code: 'insurance-legal', labelId: 'Asuransi, Proteksi & Klaim', labelEn: 'Insurance & Protection' },
+  { code: 'auto-energy', labelId: 'Otomotif, EV & Solar ROI', labelEn: 'Auto Finance, EV & Solar' },
+  { code: 'b2b-ecom', labelId: 'Bisnis, SaaS, UMKM & RAB', labelEn: 'B2B SaaS, E-Com & Budget' },
+];
+
+interface WidgetQuickIdea {
+  id: string;
+  country: WidgetCountryCode;
+  countryLabel: string;
+  niche: WidgetNicheCode;
+  nicheTag: string;
+  searchCue: string;
+  labelId: string;
+  labelEn: string;
+  category: string;
+  name: string;
+  toolId: string;
+  keyword: string;
+  audience: string;
+  inputs: string;
+  formula: string;
+  schema: 'UtilitiesApplication' | 'FinancialProduct' | 'BusinessApplication' | 'EducationalApplication';
+  height: number;
+  language: string;
+  xlsx: boolean;
+}
+
+const WIDGET_QUICK_IDEAS: WidgetQuickIdea[] = [
+  {
+    id: 'usa-state-mortgage-piti',
+    country: 'USA',
+    countryLabel: 'USA States',
+    niche: 'mortgage',
+    nicheTag: 'Mortgage • Top CPC',
+    searchCue: '>100K/mo',
+    labelId: 'USA States Mortgage PITI, Property Tax & PMI + .xlsx',
+    labelEn: 'USA States Mortgage PITI, Property Tax & PMI + .xlsx',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'USA States Mortgage Payment (PITI), Property Tax, PMI & Amortization Simulator + .xlsx',
+    toolId: 'usa-states-mortgage-piti',
+    keyword: 'mortgage calculator with taxes and insurance by state',
+    audience: 'US homebuyers, refinancers, and real estate investors comparing state property taxes',
+    inputs:
+      'US State selector (with preset average property tax % & closing cost % for CA, TX, FL, NY, WA, IL, NJ, OH, etc.), Home Price ($), Down Payment ($ or %), Loan Term (15/20/30 yr), Interest Rate (APR %), PMI (%) when LTV > 80%, Homeowners Insurance ($/yr), HOA ($/mo), and Extra Monthly Principal ($)',
+    formula:
+      'Loan Principal = Home Price - Down Payment; Monthly Rate r = APR/12/100; P&I = P * (r*(1+r)^n)/((1+r)^n - 1); Monthly Property Tax = Home Price * StateTaxRate / 12; PMI = (LTV > 80% ? Principal * PMI% / 12 : 0); Total PITI = P&I + Tax + Insurance + PMI + HOA; Build full year-by-year amortization table & .xlsx schedule with =PMT and =SUM formulas',
+    schema: 'FinancialProduct',
+    height: 660,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'usa-state-paycheck-1099',
+    country: 'USA',
+    countryLabel: 'USA States',
+    niche: 'tax',
+    nicheTag: 'Tax & Payroll • High CPC',
+    searchCue: '>50K/mo',
+    labelId: 'USA Federal + State Paycheck & 1099 Self-Employed Tax',
+    labelEn: 'USA Federal + State Paycheck & 1099 Self-Employed Tax',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'USA Federal + State Take-Home Paycheck & 1099 Self-Employment Tax Calculator + .xlsx',
+    toolId: 'usa-paycheck-1099-tax',
+    keyword: 'take home pay calculator by state',
+    audience: 'US W-2 employees, 1099 contractors, and remote workers comparing no-tax vs high-tax states',
+    inputs:
+      'Worker Type (W-2 Employee vs 1099 Contractor), Filing Status (Single, Married Filing Jointly, Head of Household), US State selector (0% states like TX/FL/WA vs progressive states like CA/NY/NJ/IL), Gross Annual Income ($), Pay Frequency (Weekly/Bi-weekly/Monthly), 401(k) Contribution (%), and HSA/Health Deduction ($)',
+    formula:
+      'Taxable Income = Gross - 401k - HSA - Standard Deduction (or QBI 20% for 1099); Compute progressive Federal Tax brackets; FICA = 6.2% Social Security (up to wage cap) + 1.45% Medicare (or 15.3% SE Tax on 92.35% net for 1099 with 50% deduction); State Tax via state rate preset; Net Pay = Gross - Federal - State - FICA - Pre-tax Deductions',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'usa-solar-roi-itc',
+    country: 'USA',
+    countryLabel: 'USA States',
+    niche: 'auto-energy',
+    nicheTag: 'Solar ROI • Top CPC',
+    searchCue: '>15K/mo',
+    labelId: 'USA Solar Panel ROI, 30% Federal ITC & Payback + .xlsx',
+    labelEn: 'USA Solar Panel ROI, 30% Federal ITC & Payback + .xlsx',
+    category: 'Kalkulator Asuransi / Hukum / Investasi & Energi',
+    name: 'USA Home Solar Panel Cost, 30% Federal Tax Credit (ITC) & 25-Year ROI Simulator',
+    toolId: 'usa-solar-roi-calculator',
+    keyword: 'solar panel cost and savings calculator by state',
+    audience: 'US homeowners in sunny or high-rate states (CA, TX, FL, AZ, NY, MA) evaluating solar installation',
+    inputs:
+      'US State / Utility Rate preset ($/kWh & peak sun hours), Monthly Electric Bill ($), Roof Sun Exposure (Full/Partial), System Size (kW), Installed Cost ($/Watt), Cash vs Solar Loan (APR % & term), Federal 30% ITC toggle, State Rebate ($), and Annual Utility Inflation (%)',
+    formula:
+      'Gross System Cost = kW * 1000 * CostPerWatt; Net Cost = Gross * (1 - 0.30) - StateRebate; Annual kWh = kW * SunHours * 365 * 0.80; Year 1 Savings = min(AnnualBill, Annual kWh * UtilityRate); Project 25-year cumulative savings with 0.5%/yr panel degradation and utility inflation; Break-Even Year = first year cumulative savings >= Net Cost',
+    schema: 'UtilitiesApplication',
+    height: 620,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'usa-debt-avalanche-apr',
+    country: 'USA',
+    countryLabel: 'USA States',
+    niche: 'credit-invest',
+    nicheTag: 'Debt & APR • High CPC',
+    searchCue: '>40K/mo',
+    labelId: 'Credit Card Debt Payoff (Avalanche vs Snowball) + .xlsx',
+    labelEn: 'Credit Card Debt Payoff (Avalanche vs Snowball) + .xlsx',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Credit Card Debt Payoff (Avalanche vs Snowball) & Consolidation Loan APR Simulator + .xlsx',
+    toolId: 'credit-card-payoff-avalanche',
+    keyword: 'credit card payoff calculator avalanche vs snowball',
+    audience: 'US/UK/CA/AU consumers paying down multiple high-APR credit cards or comparing debt consolidation loans',
+    inputs:
+      'Dynamic list of Credit Cards (Card Name, Current Balance $, APR %, Minimum Payment $), Extra Monthly Budget ($), Optional Consolidation Loan APR (%) & Origination Fee (%)',
+    formula:
+      'Simulate month-by-month payoff under Snowball (lowest balance first) vs Avalanche (highest APR first) vs Consolidation Loan; Track total interest paid, payoff months, interest saved vs minimum payments, and exact debt-free date; Export month-by-month .xlsx payoff tracker',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'usa-life-insurance-dime',
+    country: 'USA',
+    countryLabel: 'USA States',
+    niche: 'insurance-legal',
+    nicheTag: 'Insurance • Ultra High CPC',
+    searchCue: '>20K/mo',
+    labelId: 'Term Life Insurance Needs (DIME Method) & Estate Gap',
+    labelEn: 'Term Life Insurance Needs (DIME Method) & Estate Gap',
+    category: 'Kalkulator Asuransi / Hukum / Investasi & Energi',
+    name: 'Term Life Insurance Coverage Calculator (DIME Method) & Family Protection Gap Estimator',
+    toolId: 'life-insurance-dime-calculator',
+    keyword: 'how much life insurance do i need calculator',
+    audience: 'Parents, breadwinners, and homeowners in USA/CA/UK/AU comparing 20-year vs 30-year term policies',
+    inputs:
+      'Annual Income ($), Income Replacement Years, Outstanding Debts ($), Remaining Mortgage Balance ($), Education/College Fund per Child ($), Final Expenses ($), Existing Life Insurance & Liquid Savings ($)',
+    formula:
+      'DIME Total = Debt + (Annual Income * Replacement Years) + Mortgage + Education + Final Expenses; Net Coverage Needed = max(0, DIME Total - Existing Insurance - Liquid Assets); Show component ratio bar & recommended 20-yr/30-yr term tier breakdown',
+    schema: 'FinancialProduct',
+    height: 580,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'au-home-loan-stamp-duty',
+    country: 'AU',
+    countryLabel: 'Australia',
+    niche: 'mortgage',
+    nicheTag: 'Mortgage & Duty • Top CPC',
+    searchCue: '>40K/mo',
+    labelId: 'Australia Home Loan, Offset Account & State Stamp Duty',
+    labelEn: 'Australia Home Loan, Offset Account & State Stamp Duty',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Australia Home Loan Repayment, Offset Savings & State Stamp Duty Calculator + .xlsx',
+    toolId: 'au-home-loan-stamp-duty',
+    keyword: 'stamp duty and mortgage repayment calculator australia',
+    audience: 'Australian homebuyers and first-home buyers in NSW, VIC, QLD, WA, SA, TAS, ACT, NT',
+    inputs:
+      'State/Territory (NSW, VIC, QLD, WA, SA, TAS, ACT, NT), Buyer Type (First Home Buyer / Owner-Occupier / Investor), Property Value (AUD), Deposit (AUD), Interest Rate (% p.a.), Loan Term (years), Repayment Frequency (Weekly/Fortnightly/Monthly), and Offset Account Balance (AUD)',
+    formula:
+      'Calculate state Stamp Duty tier & First Home Buyer concession; Flag LMI if LVR > 80%; Effective Principal = Loan - Offset Balance; Compute Weekly/Fortnightly/Monthly repayment and years + AUD interest saved via offset account',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'English (Australia)',
+    xlsx: true,
+  },
+  {
+    id: 'au-payg-stage3-hecs',
+    country: 'AU',
+    countryLabel: 'Australia',
+    niche: 'tax',
+    nicheTag: 'PAYG & Super • High CPC',
+    searchCue: '>50K/mo',
+    labelId: 'Australia PAYG Income Tax, Stage 3, HECS-HELP & Super',
+    labelEn: 'Australia PAYG Income Tax, Stage 3, HECS-HELP & Super',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Australia Take-Home Pay, Stage 3 Tax Brackets, HECS-HELP & Superannuation Calculator',
+    toolId: 'au-payg-tax-hecs-super',
+    keyword: 'australia income tax and hecs calculator',
+    audience: 'Australian full-time employees, contractors, and graduates checking net weekly/fortnightly pay',
+    inputs:
+      'Gross Salary (AUD), Includes Super toggle, Pay Cycle (Weekly/Fortnightly/Monthly/Annual), Superannuation Rate (11.5% / 12%), HECS-HELP Debt toggle, Private Hospital Cover toggle (Medicare Levy Surcharge), and Salary Sacrifice (AUD)',
+    formula:
+      'Taxable Income = Base Salary - Salary Sacrifice; Apply Australian Stage 3 Resident Income Tax brackets + LITO offset + 2% Medicare Levy (+ MLS if no private hospital cover & above threshold) + HECS-HELP repayment tier %; Net Pay = Taxable - Total Tax & Levies',
+    schema: 'FinancialProduct',
+    height: 600,
+    language: 'English (Australia)',
+    xlsx: true,
+  },
+  {
+    id: 'nz-mortgage-lvr-stress',
+    country: 'NZ',
+    countryLabel: 'New Zealand',
+    niche: 'mortgage',
+    nicheTag: 'Mortgage • High CPC',
+    searchCue: '>20K/mo',
+    labelId: 'NZ Mortgage Repayment, LVR Equity & Interest Stress Test',
+    labelEn: 'NZ Mortgage Repayment, LVR Equity & Interest Stress Test',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'New Zealand Mortgage Repayment, LVR Low-Equity Fee & Interest Rate Stress-Test Simulator',
+    toolId: 'nz-mortgage-repayment-stress',
+    keyword: 'nz mortgage repayment calculator',
+    audience: 'New Zealand first-home buyers, property owners refixing rates, and Auckland/Wellington investors',
+    inputs:
+      'Property Price (NZD), Deposit / KiwiSaver First-Home Equity (NZD), Interest Rate (% p.a.), Stress-Test Rate (+1.5% / +2.5%), Loan Term (years), Payment Frequency (Weekly/Fortnightly/Monthly), and Extra Payment per Cycle (NZD)',
+    formula:
+      'LVR = (Price - Deposit)/Price; Flag low-equity margin if LVR > 80%; Compute exact weekly/fortnightly/monthly P&I payment at current rate vs stress-test rate; Calculate total interest saved and years shaved off by extra repayments',
+    schema: 'FinancialProduct',
+    height: 600,
+    language: 'English (New Zealand)',
+    xlsx: true,
+  },
+  {
+    id: 'nz-paye-kiwisaver',
+    country: 'NZ',
+    countryLabel: 'New Zealand',
+    niche: 'tax',
+    nicheTag: 'PAYE & KiwiSaver • High CPC',
+    searchCue: '>30K/mo',
+    labelId: 'NZ PAYE Take-Home Pay, ACC Earner Levy, KiwiSaver & SL',
+    labelEn: 'NZ PAYE Take-Home Pay, ACC Earner Levy, KiwiSaver & SL',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'New Zealand PAYE Income Tax, ACC Levy, KiwiSaver & Student Loan Take-Home Calculator',
+    toolId: 'nz-paye-kiwisaver-calculator',
+    keyword: 'nz paye tax calculator kiwisaver',
+    audience: 'New Zealand salaried workers, job seekers, and graduates reviewing after-tax pay',
+    inputs:
+      'Annual Salary or Hourly Rate (NZD), Hours/Week, KiwiSaver Employee Contribution (0%, 3%, 4%, 6%, 8%, 10%), Student Loan toggle (12% above threshold), and Pay Frequency (Weekly/Fortnightly/Monthly)',
+    formula:
+      'Apply NZ progressive PAYE income tax brackets (10.5%, 17.5%, 30%, 33%, 39%) + ACC Earner Levy % (up to cap) + KiwiSaver % + Student Loan 12% on income over repayment threshold; Output weekly, fortnightly, monthly, and annual net pay',
+    schema: 'FinancialProduct',
+    height: 580,
+    language: 'English (New Zealand)',
+    xlsx: true,
+  },
+  {
+    id: 'uk-sdlt-mortgage',
+    country: 'UK',
+    countryLabel: 'United Kingdom',
+    niche: 'mortgage',
+    nicheTag: 'Mortgage & SDLT • Top CPC',
+    searchCue: '>60K/mo',
+    labelId: 'UK Mortgage Repayment & Stamp Duty Land Tax (SDLT)',
+    labelEn: 'UK Mortgage Repayment & Stamp Duty Land Tax (SDLT)',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'UK Mortgage Monthly Repayment, LTV & Stamp Duty Land Tax (SDLT / LBTT / LTT) Calculator',
+    toolId: 'uk-mortgage-stamp-duty',
+    keyword: 'uk stamp duty and mortgage calculator',
+    audience: 'UK homebuyers in England/NI (SDLT), Scotland (LBTT), and Wales (LTT) including first-time buyers',
+    inputs:
+      'Region (England & NI SDLT / Scotland LBTT / Wales LTT), Buyer Status (First-Time Buyer / Moving Home / Additional Property +5%), Property Price (£), Deposit (£ or %), Mortgage Rate (% p.a.), Term (years), and Repayment vs Interest-Only toggle',
+    formula:
+      'Compute banded Stamp Duty tax + First-Time Buyer relief or Additional Property surcharge; Loan = Price - Deposit; LTV = Loan / Price; Monthly Payment = Standard Annuity (or Loan*r/12 for Interest-Only); Show upfront cash needed (Deposit + SDLT) & .xlsx amortization',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'English (UK)',
+    xlsx: true,
+  },
+  {
+    id: 'uk-paye-ni-student',
+    country: 'UK',
+    countryLabel: 'United Kingdom',
+    niche: 'tax',
+    nicheTag: 'PAYE & NI • Top CPC',
+    searchCue: '>90K/mo',
+    labelId: 'UK Salary Take-Home Pay, PAYE, National Insurance & Pension',
+    labelEn: 'UK Salary Take-Home Pay, PAYE, National Insurance & Pension',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'UK Salary Take-Home Pay, Income Tax (England/Scotland), National Insurance & Student Loan',
+    toolId: 'uk-salary-take-home-pay',
+    keyword: 'uk salary take home pay calculator',
+    audience: 'UK employees, contractors, and graduates checking net monthly pay after pension and student loan',
+    inputs:
+      'Tax Region (England/Wales/NI vs Scotland), Gross Annual Salary (£), Workplace Pension Contribution (%), Student Loan Plan (None, Plan 1, Plan 2, Plan 4, Plan 5, Postgraduate), Bonus (£), and Salary Sacrifice toggle',
+    formula:
+      'Adjust Personal Allowance (£12,570, tapered £1 per £2 over £100k); Apply Income Tax bands + Class 1 National Insurance (8% between £12,570–£50,270, 2% above) + Student Loan threshold deduction (9% or 6% Postgrad); Output annual, monthly, weekly net pay',
+    schema: 'FinancialProduct',
+    height: 610,
+    language: 'English (UK)',
+    xlsx: true,
+  },
+  {
+    id: 'ca-mortgage-cmhc-ltt',
+    country: 'CA',
+    countryLabel: 'Canada',
+    niche: 'mortgage',
+    nicheTag: 'Mortgage & CMHC • Top CPC',
+    searchCue: '>40K/mo',
+    labelId: 'Canada Mortgage, CMHC Insurance & Provincial Land Transfer Tax',
+    labelEn: 'Canada Mortgage, CMHC Insurance & Provincial Land Transfer Tax',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Canada Mortgage Payment (Semi-Annual Compounding), CMHC & Land Transfer Tax Calculator',
+    toolId: 'ca-mortgage-cmhc-ltt',
+    keyword: 'canada mortgage and land transfer tax calculator',
+    audience: 'Canadian homebuyers in Ontario/Toronto, BC, Alberta, and Quebec comparing down payment tiers',
+    inputs:
+      'Province/City (ON, Toronto ON, BC, AB, QC, NS, etc.), First-Time Home Buyer toggle, Home Price (CAD), Down Payment (CAD), Mortgage Rate (%), Amortization (25 or 30 years), and Payment Frequency (Monthly, Bi-Weekly, Accelerated Bi-Weekly)',
+    formula:
+      'Compute mandatory CMHC default insurance premium (4.00%, 3.10%, 2.80% when down payment < 20%); Apply Canadian semi-annual compounding conversion: r_eff = (1 + rate/2)^(2/periods) - 1; Calculate Provincial + Municipal Land Transfer Tax minus First-Time rebate',
+    schema: 'FinancialProduct',
+    height: 650,
+    language: 'English (Canada)',
+    xlsx: true,
+  },
+  {
+    id: 'ca-tax-rrsp-tfsa',
+    country: 'CA',
+    countryLabel: 'Canada',
+    niche: 'tax',
+    nicheTag: 'Tax & RRSP/TFSA • High CPC',
+    searchCue: '>25K/mo',
+    labelId: 'Canada Provincial Income Tax, CPP/EI & RRSP vs TFSA',
+    labelEn: 'Canada Provincial Income Tax, CPP/EI & RRSP vs TFSA',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Canada Federal + Provincial Income Tax, CPP/EI & RRSP Tax Refund vs TFSA Calculator',
+    toolId: 'ca-income-tax-rrsp-tfsa',
+    keyword: 'canada tax calculator rrsp vs tfsa',
+    audience: 'Canadian salaried workers and investors across ON, BC, AB, QC optimizing RRSP refunds vs TFSA growth',
+    inputs:
+      'Province (ON, BC, AB, QC, MB, SK, NS), Employment Income (CAD), Self-Employed toggle, RRSP Contribution (CAD), TFSA Contribution (CAD), Expected Investment Return (%), and Expected Retirement Marginal Tax Rate (%)',
+    formula:
+      'Compute Federal + Provincial progressive brackets minus Basic Personal Amount + CPP/CPP2 & EI deductions; RRSP Immediate Tax Refund = Tax(Income) - Tax(Income - RRSP); Compare after-tax future value of RRSP (reinvesting refund) vs tax-free TFSA growth',
+    schema: 'FinancialProduct',
+    height: 620,
+    language: 'English (Canada)',
+    xlsx: true,
+  },
+  {
+    id: 'hk-mortgage-stamp-duty',
+    country: 'HK',
+    countryLabel: 'Hong Kong',
+    niche: 'mortgage',
+    nicheTag: 'Mortgage & Stamp Duty • High CPC',
+    searchCue: '>15K/mo',
+    labelId: 'Hong Kong Mortgage (Hibor/P Cap), LTV & Stamp Duty',
+    labelEn: 'Hong Kong Mortgage (Hibor/P Cap), LTV & Stamp Duty',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Hong Kong Mortgage Monthly Payment, Income Requirement & Ad Valorem Stamp Duty Calculator',
+    toolId: 'hk-mortgage-stamp-duty',
+    keyword: 'hong kong mortgage and stamp duty calculator',
+    audience: 'Hong Kong first-time buyers, upgraders, and mortgage refinancers calculating HKMA DSR & stamp duty',
+    inputs:
+      'Property Price (HKD), LTV / Down Payment (%), Mortgage Rate (% p.a., HIBOR Cap / Prime), Tenor (years), Existing Monthly Debt (HKD), and Buyer Residency/First-Property status',
+    formula:
+      'Loan Amount = Price * LTV%; Monthly Payment = Standard Annuity; DSR 50% Minimum Monthly Income = (Monthly Payment + Existing Debt) / 0.50; Compute HK Scale 2 Ad Valorem Stamp Duty tiered bands (from HK$100 up to 4.25%); Show total cash outlay (Down Payment + Stamp Duty + Agent 1%)',
+    schema: 'FinancialProduct',
+    height: 620,
+    language: 'English (Hong Kong) / 繁體中文',
+    xlsx: true,
+  },
+  {
+    id: 'hk-salaries-tax-mpf',
+    country: 'HK',
+    countryLabel: 'Hong Kong',
+    niche: 'tax',
+    nicheTag: 'Salaries Tax • High CPC',
+    searchCue: '>10K/mo',
+    labelId: 'Hong Kong Salaries Tax (Progressive vs 15% Standard) & MPF',
+    labelEn: 'Hong Kong Salaries Tax (Progressive vs 15% Standard) & MPF',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Hong Kong Salaries Tax (Progressive vs Standard Rate) & MPF Net Income Calculator',
+    toolId: 'hk-salaries-tax-mpf',
+    keyword: 'hong kong salaries tax calculator',
+    audience: 'Hong Kong professionals, expats, and salaried employees estimating IRD annual tax payable',
+    inputs:
+      'Monthly Salary (HKD), Annual Bonus (HKD), Marital Status (Single / Married), Number of Children, Home Loan Interest or Qualifying Rent Deduction (HKD), Voluntary MPF / VHIS Deduction (HKD)',
+    formula:
+      'Mandatory MPF = min(5% * Income, HK$18,000/yr); Progressive Tax on Net Chargeable Income (Income - MPF - Allowances - Deductions) across 2%/6%/10%/14%/17% bands vs Standard Rate (15% on first HK$5M, 16% above); Final Tax = min(Progressive, Standard)',
+    schema: 'FinancialProduct',
+    height: 590,
+    language: 'English (Hong Kong)',
+    xlsx: true,
+  },
+  {
+    id: 'ch-hypothek-tragbarkeit',
+    country: 'CH',
+    countryLabel: 'Switzerland',
+    niche: 'mortgage',
+    nicheTag: 'Hypothek • Ultra High CPC',
+    searchCue: '>8K/mo',
+    labelId: 'Switzerland Hypothek Tragbarkeit (5% Rule) & Eigenkapital',
+    labelEn: 'Switzerland Mortgage Affordability (Tragbarkeit 5% Rule)',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Schweiz Hypothekenrechner: Tragbarkeit (5%-Regel), Eigenkapital & Amortisation',
+    toolId: 'ch-hypothek-tragbarkeit',
+    keyword: 'hypothekenrechner tragbarkeit schweiz',
+    audience: 'Swiss homebuyers in Zurich, Geneva, Basel, and Zug checking bank affordability (Tragbarkeit <= 33%)',
+    inputs:
+      'Kaufpreis / Property Value (CHF), Eigenkapital Cash + Säule 3a (CHF), Pensionskasse Vorbezug (CHF), Brutto-Jahreseinkommen Haushalt (CHF), Effektiver Hypothekarzins (SARON/Fest %), und Nebenkosten (% p.a., default 1%)',
+    formula:
+      'Belehnung (LTV) = (Kaufpreis - Total Eigenkapital)/Kaufpreis (max 80%, min 10% hard cash); 2. Hypothek (über 66.7% LTV) muss in 15 Jahren amortisiert werden; Kalkulatorische Tragbarkeit = (5% * Hypothek + 1% * Kaufpreis + Pflichtamortisation) / Bruttoeinkommen (Ampel: <= 33.3% Grün, > 33.3% Rot); Vergleich mit effektivem Zins',
+    schema: 'FinancialProduct',
+    height: 630,
+    language: 'Deutsch / Français (Switzerland)',
+    xlsx: true,
+  },
+  {
+    id: 'ch-saeule3a-steuer',
+    country: 'CH',
+    countryLabel: 'Switzerland',
+    niche: 'tax',
+    nicheTag: 'Säule 3a & Tax • High CPC',
+    searchCue: '>6K/mo',
+    labelId: 'Switzerland Säule 3a Steuerersparnis & Nettolohn Rechner',
+    labelEn: 'Switzerland Pillar 3a Tax Savings & Net Salary Calculator',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Schweiz Säule 3a Steuerersparnis & Nettolohn-Rechner (AHV/ALV/BVG)',
+    toolId: 'ch-saeule3a-steuerersparnis',
+    keyword: 'saeule 3a steuerersparnis rechner',
+    audience: 'Swiss employees and self-employed workers maximizing annual Pillar 3a tax deductions',
+    inputs:
+      'Kanton (ZH, GE, ZG, BE, BS, VD), Bruttojahreslohn (CHF), Beschäftigungsstatus (Angestellt mit PK vs Selbständig ohne PK), Einzahlung Säule 3a (CHF), Zivilstand, und Erwartete Rendite (% p.a.)',
+    formula:
+      'AHV/IV/EO (5.3%) + ALV (1.1% bis CHF 148.200) + NBU + BVG-Schätzung = Nettolohn; Steuerersparnis = Einzahlung Säule 3a × Geschätzter Grenzsteuersatz je Kanton; Langfristiges 3a-Endkapital mit Zinseszins minus Kapitalauszahlungssteuer',
+    schema: 'FinancialProduct',
+    height: 600,
+    language: 'Deutsch / Français (Switzerland)',
+    xlsx: true,
+  },
+  {
+    id: 'be-woonkrediet-registratie',
+    country: 'BE',
+    countryLabel: 'Belgium',
+    niche: 'mortgage',
+    nicheTag: 'Woonkrediet • High CPC',
+    searchCue: '>10K/mo',
+    labelId: 'Belgium Woonkrediet & Registratierechten (VL / BXL / WAL)',
+    labelEn: 'Belgium Mortgage (Woonkrediet) & Regional Registration Tax',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'België Woonkrediet Simulator, Quotiteit & Registratierechten (Vlaanderen / Brussel / Wallonië)',
+    toolId: 'be-woonkrediet-registratierechten',
+    keyword: 'woonkrediet simulator en registratierechten belgie',
+    audience: 'Belgian homebuyers comparing Flanders 2%/3%, Brussels abattement, and Wallonia 3%/12.5% registration duties',
+    inputs:
+      'Gewest (Vlaanderen / Brussel / Wallonië), Enige & Eigen Woning toggle, Aankoopprijs (€), Eigen Inbreng (€), Netto Maandinkomen Gezin (€), Rentevoet (% jaarlijks), en Looptijd (15/20/25 jaar)',
+    formula:
+      'Bereken Registratierechten + Notariskosten per gewest; Quotiteit = (Aankoopprijs - Eigen Inbreng) / Aankoopprijs; Maandelijkse Aflossing (annuïteit); Schuldratio = Aflossing / Netto Gezinsinkomen (streefwaarde <= 33–40%); Totaal te financieren eigen middelen',
+    schema: 'FinancialProduct',
+    height: 630,
+    language: 'Nederlands / Français (Belgium)',
+    xlsx: true,
+  },
+  {
+    id: 'be-bruto-netto-rsz',
+    country: 'BE',
+    countryLabel: 'Belgium',
+    niche: 'tax',
+    nicheTag: 'Bruto-Netto & RSZ • High CPC',
+    searchCue: '>15K/mo',
+    labelId: 'Belgium Bruto-Netto Loon, RSZ, Bedrijfsvoorheffing & VAA',
+    labelEn: 'Belgium Gross-to-Net Salary, RSZ Social Security & VAA',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'België Bruto-Netto Calculator (Bediende/Arbeider), RSZ & Maaltijdcheques / Bedrijfswagen',
+    toolId: 'be-bruto-netto-rsz',
+    keyword: 'bruto netto berekenen belgie',
+    audience: 'Belgian employees, HR managers, and job candidates evaluating net pay and salary package benefits',
+    inputs:
+      'Bruto Maandloon (€), Statuut (Bediende / Arbeider), Gezinssituatie (Alleenstaand / Gehuwd + Personen ten laste), Maaltijdcheques (€/dag), Netto Onkostenvergoeding (€), en Bedrijfswagen VAA (€)',
+    formula:
+      'RSZ-bijdrage werknemer = 13.07% van Bruto (met werkbonus correctie bij lagere lonen); Belastbaar Loon = Bruto - RSZ + VAA; Bereken progressieve Bedrijfsvoorheffing + Bijzondere Bijdrage Sociale Zekerheid; Nettoloon = Belastbaar - Voorheffing - BBSZ + Netto vergoedingen',
+    schema: 'FinancialProduct',
+    height: 610,
+    language: 'Nederlands / Français (Belgium)',
+    xlsx: true,
+  },
+  {
+    id: 'de-baufinanzierung-tilgung',
+    country: 'DE',
+    countryLabel: 'Germany',
+    niche: 'mortgage',
+    nicheTag: 'Baufinanzierung • Top CPC',
+    searchCue: '>40K/mo',
+    labelId: 'Germany Baufinanzierung, Tilgungsplan & Kaufnebenkosten',
+    labelEn: 'Germany Baufinanzierung, Amortization & Buying Costs + .xlsx',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Deutschland Baufinanzierung-Rechner: Monatsrate, Kaufnebenkosten & Tilgungsplan + .xlsx',
+    toolId: 'de-baufinanzierung-tilgung',
+    keyword: 'baufinanzierung rechner mit tilgungsplan',
+    audience: 'German homebuyers across all 16 Bundesländer calculating Grunderwerbsteuer and mortgage amortization',
+    inputs:
+      'Bundesland (Grunderwerbsteuer 3.5% Bayern bis 6.5% NRW/Brandenburg), Kaufpreis (€), Eigenkapital (€), Maklerprovision (%), Notar & Grundbuch (2%), Sollzins (% p.a.), Anfängliche Tilgung (% p.a.), Zinsbindung (10/15/20 Jahre), und Sondertilgung (€/Jahr)',
+    formula:
+      'Kaufnebenkosten = Kaufpreis * (GrESt% + Makler% + 2%); Darlehenssumme = Kaufpreis + Nebenkosten - Eigenkapital; Monatsrate = Darlehen * (Sollzins% + Tilgung%) / 12 / 100; Berechne jährlichen Tilgungsplan inkl. Sondertilgung, Restschuld nach Zinsbindung und Gesamtlaufzeit + Export .xlsx',
+    schema: 'FinancialProduct',
+    height: 660,
+    language: 'Deutsch (German)',
+    xlsx: true,
+  },
+  {
+    id: 'de-brutto-netto-ev',
+    country: 'DE',
+    countryLabel: 'Germany',
+    niche: 'tax',
+    nicheTag: 'Brutto-Netto & EV • Top CPC',
+    searchCue: '>90K/mo',
+    labelId: 'Germany Brutto-Netto-Rechner (Steuerklasse) & 0,25% E-Auto',
+    labelEn: 'Germany Brutto-Netto Tax Calculator & 0.25% EV Company Car',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Deutschland Brutto-Netto-Rechner (Steuerklasse I–VI) & Dienstwagen 1% / 0,25% E-Auto Rechner',
+    toolId: 'de-brutto-netto-dienstwagen',
+    keyword: 'brutto netto rechner steuerklasse',
+    audience: 'German employees, freelancers, and company car drivers comparing Steuerklasse and EV tax benefits',
+    inputs:
+      'Bruttogehalt (Monat/Jahr €), Steuerklasse (I bis VI), Bundesland & Kirchensteuer (0%/8%/9%), Krankenkasse Zusatzbeitrag (%), Kinderfreibeträge, Dienstwagen Bruttolistenpreis (€), Antriebsart (Verbrenner 1% / Hybrid 0.5% / E-Auto 0.25%), und Entfernung Wohnung-Arbeit (km)',
+    formula:
+      'Geldwerter Vorteil = Listenpreis * (1% | 0.5% | 0.25%) + Listenpreis * 0.03% * km * Faktor; Berechne Renten- (9.3%), Arbeitslosen- (1.3%), Kranken- (~7.3%+Zusatz/2) und Pflegeversicherung (bis Beitragsbemessungsgrenze) + Lohnsteuer-Tarif + Kirchensteuer; Nettolohn = Brutto - Sozialabgaben - Steuern',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'Deutsch (German)',
+    xlsx: true,
+  },
+  {
+    id: 'fr-pret-immobilier-notaire',
+    country: 'FR',
+    countryLabel: 'France',
+    niche: 'mortgage',
+    nicheTag: 'Prêt Immobilier • Top CPC',
+    searchCue: '>50K/mo',
+    labelId: 'France Prêt Immobilier, Taux Endettement 35% & Frais Notaire',
+    labelEn: 'France Mortgage Simulator, 35% Debt Ratio & Notary Fees',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'France Simulateur Prêt Immobilier, Capacité d’Emprunt (35% HCSF) & Frais de Notaire',
+    toolId: 'fr-pret-immobilier-notaire',
+    keyword: 'simulateur pret immobilier et frais de notaire',
+    audience: 'French homebuyers evaluating ancien (~7.5%) vs neuf (~2.5%) notary fees and HCSF 35% borrowing cap',
+    inputs:
+      'Type de bien (Ancien ~7.5% vs Neuf VEFA ~2.5%), Prix du bien (€), Apport personnel (€), Revenus nets mensuels du foyer (€), Crédits en cours (€), Taux d’intérêt (% annuel), Assurance emprunteur (%), et Durée (15/20/25 ans)',
+    formula:
+      'Frais de Notaire estimés selon Ancien/Neuf; Montant emprunté = Prix + Notaire - Apport; Mensualité (capital + intérêts + assurance); Taux d’endettement = (Mensualité + Crédits en cours) / Revenus nets (alerte règle HCSF 35%); Tableau d’amortissement annuel + export .xlsx',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'Français (French)',
+    xlsx: true,
+  },
+  {
+    id: 'fr-salaire-brut-net',
+    country: 'FR',
+    countryLabel: 'France',
+    niche: 'tax',
+    nicheTag: 'Brut en Net • Top CPC',
+    searchCue: '>80K/mo',
+    labelId: 'France Calculateur Salaire Brut en Net (Cadre) & Impôt',
+    labelEn: 'France Gross-to-Net Salary (Cadre/Non-Cadre) & Withholding Tax',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'France Calculateur Salaire Brut en Net (Cadre / Non-Cadre) & Prélèvement à la Source',
+    toolId: 'fr-salaire-brut-net',
+    keyword: 'calcul salaire brut en net france',
+    audience: 'French employees, cadres, and job candidates converting annual/monthly gross salary to net after tax',
+    inputs:
+      'Salaire Brut (Horaire/Mensuel/Annuel €), Statut (Non-Cadre ~22%, Cadre ~25%, Fonction Publique ~15%), Temps de travail (%), Nombre de mois (12 ou 13 mois), et Taux de prélèvement à la source (%)',
+    formula:
+      'Salaire Net Avant Impôt = Brut * (1 - Taux Cotisations Sociales); Net Imposable ≈ Net Avant Impôt + CSG/CRDS non déductible (~2.9% du brut); Impôt sur le Revenu = Net Imposable * Taux PAS (ou barème progressif par parts); Net Après Impôt = Net Avant Impôt - Impôt',
+    schema: 'FinancialProduct',
+    height: 590,
+    language: 'Français (French)',
+    xlsx: true,
+  },
+  {
+    id: 'se-bolan-amortering',
+    country: 'SE',
+    countryLabel: 'Sweden',
+    niche: 'mortgage',
+    nicheTag: 'Bolån & Amortering • High CPC',
+    searchCue: '>20K/mo',
+    labelId: 'Sweden Bolånekalkyl, Amorteringskrav & Ränteavdrag',
+    labelEn: 'Sweden Mortgage (Bolån), Amortization Rules & Tax Deduction',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Sverige Bolånekalkyl: Månadskostnad, Amorteringskrav (Skuldkvot) & Ränteavdrag',
+    toolId: 'se-bolan-amorteringskrav',
+    keyword: 'bolanekalkyl och amorteringskrav',
+    audience: 'Swedish apartment (BRF) & house buyers calculating mandatory Finansinspektionen amortization rules',
+    inputs:
+      'Bostadspris (SEK), Kontantinsats (SEK, min 15%), Hushållets Bruttoårsinkomst (SEK), Bolåneränta (% per år), Månadsavgift BRF / Driftkostnad (SEK), och Kvar-att-leva-på (KALP) jämförelse',
+    formula:
+      'Belåningsgrad (LTV) = Lån / Pris; Amorteringskrav = 2% om LTV > 70%, 1% om 50% < LTV <= 70%, +1% extra om Lån > 4.5 × Bruttoårsinkomst (Skuldkvot); Brutto Ränta/mån = Lån * Ränta / 12; Ränteavdrag (30% upp till 100k SEK/person, 21% över); Total Nettokostnad/mån',
+    schema: 'FinancialProduct',
+    height: 630,
+    language: 'Svenska (Swedish)',
+    xlsx: true,
+  },
+  {
+    id: 'se-nettolon-skatt',
+    country: 'SE',
+    countryLabel: 'Sweden',
+    niche: 'tax',
+    nicheTag: 'Nettolön & Skatt • High CPC',
+    searchCue: '>25K/mo',
+    labelId: 'Sweden Räkna ut Nettolön (Kommunalskatt & Statlig Skatt)',
+    labelEn: 'Sweden Net Salary Calculator (Municipal & State Tax)',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Sverige Skatteuträkning: Räkna ut Nettolön efter Kommunalskatt, Jobbskatteavdrag & Statlig Skatt',
+    toolId: 'se-nettolon-skatt',
+    keyword: 'rakna ut nettolon efter skatt',
+    audience: 'Swedish workers and professionals checking monthly take-home pay across municipalities (29%–35%)',
+    inputs:
+      'Bruttolön per månad (SEK), Kommunalskattesats (%, t.ex. Stockholm ~30.36%, Göteborg ~32.6%, Malmö ~32.4%), Kyrkoavgift toggle (+~1%), och Tjänstepension / Förmånsbil (SEK)',
+    formula:
+      'Grundavdrag enligt inkomstskikt; Kommunalskatt = Beskattningsbar inkomst * Kommunalskatt%; Statlig Inkomstskatt = 20% på årsinkomst över brytpunkt (~615.300 SEK); Dra av Jobbskatteavdrag; Visa Nettolön/månad, effektiv skattesats och marginalskatt',
+    schema: 'FinancialProduct',
+    height: 590,
+    language: 'Svenska (Swedish)',
+    xlsx: true,
+  },
+  {
+    id: 'es-hipoteca-itp',
+    country: 'ES',
+    countryLabel: 'Spain',
+    niche: 'mortgage',
+    nicheTag: 'Hipoteca & ITP • Top CPC',
+    searchCue: '>40K/mo',
+    labelId: 'Spain Simulador de Hipoteca, Gastos (ITP/IVA + AJD) & Cuota',
+    labelEn: 'Spain Mortgage Simulator, Buyer Taxes (ITP/IVA) & Monthly Quota',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'España Simulador de Hipoteca (Fija/Variable) y Gastos de Compra (ITP / IVA + AJD + Notaría) + .xlsx',
+    toolId: 'es-hipoteca-gastos',
+    keyword: 'simulador hipoteca y gastos compra españa',
+    audience: 'Spanish homebuyers across Madrid (6%), Cataluña (10%), Andalucía (7%), and Valencia (10%)',
+    inputs:
+      'Comunidad Autónoma (ITP preset 6%–10%), Tipo de Vivienda (Segunda Mano ITP vs Obra Nueva 10% IVA + AJD), Precio (€), Ahorro Aportado (€), Ingresos Netos Mensuales (€), Interés TIN (%), y Plazo (años)',
+    formula:
+      'Impuestos Compra = Precio * (ITP% o 10% IVA + AJD%) + ~1.500€ Notaría/Registro; Importe Hipoteca = Precio - (Ahorro - Impuestos); Cuota Mensual sistema francés; Ratio Endeudamiento = Cuota / Ingresos Netos (aviso > 35%); Cuadro amortización anual + .xlsx',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'Español (Spanish)',
+    xlsx: true,
+  },
+  {
+    id: 'es-sueldo-neto-irpf',
+    country: 'ES',
+    countryLabel: 'Spain',
+    niche: 'tax',
+    nicheTag: 'Sueldo Neto & IRPF • Top CPC',
+    searchCue: '>50K/mo',
+    labelId: 'Spain Calculadora Sueldo Neto, IRPF & Seguridad Social',
+    labelEn: 'Spain Net Salary Calculator (IRPF & Social Security)',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'España Calculadora de Sueldo Neto Anual y Mensual (12 o 14 Pagas), Retención IRPF y Seguridad Social',
+    toolId: 'es-sueldo-neto-irpf',
+    keyword: 'calculadora sueldo neto irpf españa',
+    audience: 'Spanish salaried employees comparing 12 vs 14 payments (pagas extras) and IRPF withholding',
+    inputs:
+      'Salario Bruto Anual (€), Número de Pagas (12 o 14 pagas), Edad, Situación Familiar (Soltero/Casado + Hijos a cargo), Tipo Contrato (Indefinido vs Temporal), y Comunidad Autónoma',
+    formula:
+      'Cotización Seguridad Social trabajador (~6.47% hasta base máxima: contingencias comunes 4.7% + desempleo + MEI + FP); Base Liquidable IRPF = Bruto - Seg. Social - Reducción rendimientos trabajo - Mínimo personal/familiar; Aplicar tramos estatales + autonómicos IRPF; Sueldo Neto por paga',
+    schema: 'FinancialProduct',
+    height: 610,
+    language: 'Español (Spanish)',
+    xlsx: true,
+  },
+  {
+    id: 'sg-bto-absd-tdsr',
+    country: 'SG',
+    countryLabel: 'Singapore',
+    niche: 'mortgage',
+    nicheTag: 'BTO/Condo ABSD • Ultra High CPC',
+    searchCue: '>15K/mo',
+    labelId: 'Singapore Mortgage, TDSR/MSR 30%/55% & ABSD/BSD Stamp Duty',
+    labelEn: 'Singapore Mortgage, TDSR/MSR & ABSD/BSD Stamp Duty',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Singapore Property Mortgage, TDSR/MSR Affordability & BSD/ABSD Stamp Duty Calculator + .xlsx',
+    toolId: 'sg-mortgage-absd-tdsr',
+    keyword: 'singapore absd tdsr mortgage calculator',
+    audience: 'Singapore Citizens, PRs, and foreigners buying HDB BTO/Resale, EC, or Private Condo',
+    inputs:
+      'Property Type (HDB/EC capped by 30% MSR vs Private Condo 55% TDSR), Residency & Property Count (SC 1st/2nd/3rd, PR 1st/2nd, Foreigner), Property Price (SGD), Loan-to-Value (75% Bank / 80% HDB), Interest Rate (%), Stress-Test Rate (4% MAS), Tenor (years), Gross Monthly Household Income & Existing Debt (SGD)',
+    formula:
+      'Compute tiered BSD (1% to 6%) + ABSD (0%, 20%, 30%, 60%); Compute Actual Monthly Payment vs MAS 4% Stress-Test Payment; Check MSR <= 30% (HDB/EC) and TDSR <= 55% (all properties); Show Cash + CPF OA required upfront & amortization .xlsx',
+    schema: 'FinancialProduct',
+    height: 650,
+    language: 'English (Singapore)',
+    xlsx: true,
+  },
+  {
+    id: 'sg-cpf-iras-tax',
+    country: 'SG',
+    countryLabel: 'Singapore',
+    niche: 'tax',
+    nicheTag: 'CPF & IRAS Tax • High CPC',
+    searchCue: '>20K/mo',
+    labelId: 'Singapore Take-Home Pay, CPF OA/SA/MA & IRAS Tax Estimator',
+    labelEn: 'Singapore Take-Home Pay, CPF Split & IRAS Tax Estimator',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Singapore Take-Home Salary, CPF Contribution (OA/SA/MA) & IRAS Income Tax Calculator',
+    toolId: 'sg-cpf-iras-tax',
+    keyword: 'singapore cpf and income tax calculator',
+    audience: 'Singapore employees and PMETs calculating monthly cash take-home, CPF OA housing budget, and YA tax',
+    inputs:
+      'Monthly Ordinary Wage (SGD, subject to OW ceiling), Annual Bonus / AWS (SGD), Age Bracket (<=55, 55-60, 60-65, 65-70, >70), Residency (SC/PR vs EP/Foreigner), and Extra Tax Reliefs (SRS, Parent, Course Fees SGD)',
+    formula:
+      'Apply age-based Employee (up to 20%) & Employer (up to 17%) CPF rates capped at OW & Annual CPF Ceiling; Allocate CPF into OA, SA, and MA buckets; Chargeable Income = Annual Gross - Employee CPF - Earned Income Relief - Extra Reliefs; Apply IRAS progressive brackets (0%–24%)',
+    schema: 'FinancialProduct',
+    height: 620,
+    language: 'English (Singapore)',
+    xlsx: true,
+  },
+  {
+    id: 'b2b-saas-roas-ltv-cac',
+    country: 'GLOBAL',
+    countryLabel: 'Global Tier-1',
+    niche: 'b2b-ecom',
+    nicheTag: 'B2B SaaS / Ads • Ultra High CPC',
+    searchCue: '>12K/mo',
+    labelId: 'B2B SaaS & Paid Ads Unit Economics (ROAS, LTV:CAC) + .xlsx',
+    labelEn: 'B2B SaaS & Paid Ads Unit Economics (ROAS, LTV:CAC) + .xlsx',
+    category: 'Kombinasi (Kalkulator + Konverter + Export .xlsx)',
+    name: 'B2B SaaS & E-Commerce Unit Economics Simulator: LTV:CAC, Payback Months & Break-Even ROAS + .xlsx',
+    toolId: 'saas-ltv-cac-roas-simulator',
+    keyword: 'saas ltv cac ratio and roas calculator',
+    audience: 'Founders, performance marketers, and SaaS CFOs across US, UK, EU, AU, and SG',
+    inputs:
+      'ARPA / Average Order Value ($), Gross Margin (%), Monthly Logo Churn Rate (%), Monthly Ad & Sales Spend ($), New Customers Acquired / Month, and Onboarding Cost ($)',
+    formula:
+      'CAC = Monthly Ad & Sales Spend / New Customers; LTV = (ARPA * Gross Margin%) / Monthly Churn%; LTV:CAC Ratio = LTV / CAC (Target >= 3.0x); CAC Payback (months) = CAC / (ARPA * Gross Margin%); Break-Even ROAS = 1 / Gross Margin%; Export 12-month SaaS cohort .xlsx',
+    schema: 'BusinessApplication',
+    height: 620,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'fire-compound-etf-inflation',
+    country: 'GLOBAL',
+    countryLabel: 'Global Tier-1',
+    niche: 'credit-invest',
+    nicheTag: 'Wealth & FIRE • High CPC',
+    searchCue: '>60K/mo',
+    labelId: 'Compound Interest, ETF Portfolio & Inflation FIRE + .xlsx',
+    labelEn: 'Compound Interest, ETF Portfolio & Inflation FIRE + .xlsx',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Compound Interest, Index ETF Wealth & Inflation-Adjusted FIRE Retirement Simulator + .xlsx',
+    toolId: 'compound-interest-fire-simulator',
+    keyword: 'compound interest and fire retirement calculator',
+    audience: 'Retail investors, FIRE planners, and wealth builders in US, UK, EU, AU, CA, SG, and ID',
+    inputs:
+      'Currency selector (USD $, EUR €, GBP £, AUD A$, SGD S$, IDR Rp), Starting Principal, Monthly Contribution, Annual Contribution Step-Up (%), Expected Annual Return (%), Inflation Rate (%), Expense Ratio / Fee (%), Years to Invest, and Safe Withdrawal Rate (4% rule)',
+    formula:
+      'Monthly Effective Return = ((1 + NominalRate - Fee)^(1/12)) - 1; Simulate month-by-month compounding with annual step-up contributions; Real Purchasing Power = Nominal Balance / (1 + Inflation)^Years; Monthly Safe Withdrawal Income = Real Balance * SWR% / 12; Export year-by-year .xlsx projection',
+    schema: 'FinancialProduct',
+    height: 640,
+    language: 'English (US)',
+    xlsx: true,
+  },
+  {
+    id: 'id-kpr-bphtb-cicilan',
+    country: 'ID',
+    countryLabel: 'Indonesia',
+    niche: 'mortgage',
+    nicheTag: 'KPR & Properti • Top CPC ID',
+    searchCue: '>40K/mo',
+    labelId: 'Simulasi KPR Bank (Fix + Floating), DSR & BPHTB + .xlsx',
+    labelEn: 'Indonesia KPR Mortgage (Fix + Floating) & BPHTB + .xlsx',
+    category: 'Simulasi Mortgage / Kredit / Properti',
+    name: 'Kalkulator Simulasi KPR Bank (Bunga Fix & Floating), Rasio DSR 30% & Biaya BPHTB + Excel (.xlsx)',
+    toolId: 'simulasi-kpr-bphtb-id',
+    keyword: 'simulasi kpr bank cicilan per bulan dan biaya akad',
+    audience: 'calon pembeli rumah pertama, karyawan, dan keluarga muda di Indonesia',
+    inputs:
+      'Harga Rumah (Rp), Uang Muka / DP (% atau Rp), Tenor KPR (tahun), Masa & Bunga Fix (% p.a., misal 3 tahun 5.5%), Estimasi Bunga Floating (% p.a., misal 11.5%), Penghasilan Bersih Bulanan (Rp), Cicilan Lain (Rp), dan NPOPTKP Daerah (Rp 60–80 juta)',
+    formula:
+      'Plafon KPR = Harga - DP; Cicilan Masa Fix = Anuitas pada Bunga Fix; Sisa Pokok akhir masa fix dihitung ulang dengan Bunga Floating untuk sisa tenor; Rasio DSR = (Cicilan Tertinggi + Cicilan Lain) / Penghasilan; Estimasi BPHTB = 5% × max(0, Harga - NPOPTKP); Export tabel angsuran .xlsx berumus =PMT/=SUM',
+    schema: 'FinancialProduct',
+    height: 650,
+    language: 'Bahasa Indonesia',
+    xlsx: true,
+  },
+  {
+    id: 'hpp-umkm',
+    country: 'ID',
+    countryLabel: 'Indonesia',
+    niche: 'b2b-ecom',
+    nicheTag: 'UMKM & Margin • High Search ID',
+    searchCue: '>25K/mo',
+    labelId: 'Kalkulator HPP & Margin UMKM + .xlsx',
+    labelEn: 'COGS & Profit Margin Calculator + .xlsx',
+    category: 'Kombinasi (Kalkulator + Konverter + Export .xlsx)',
+    name: 'Kalkulator HPP, Break-Even Point & Margin Profit UMKM + Template Excel (.xlsx)',
+    toolId: 'kalkulator-hpp-umkm',
+    keyword: 'cara menghitung hpp dan margin keuntungan usaha',
+    audience: 'pemilik UMKM, penjual online shop, dan pelaku usaha kuliner',
+    inputs:
+      'Modal bahan baku, biaya kemasan per unit, biaya tenaga kerja & operasional, jumlah unit produksi, biaya admin marketplace (%), dan target margin keuntungan (%)',
+    formula:
+      'HPP/unit = Total Biaya Produksi / Jumlah Unit; Harga Jual Ideal = HPP / (1 - (Margin% + BiayaAdmin%)/100); Laba Bersih/unit = Harga Jual - HPP - Biaya Admin; BEP Unit = Biaya Tetap / (Harga Jual - Biaya Variabel/unit)',
+    schema: 'BusinessApplication',
+    height: 600,
+    language: 'Bahasa Indonesia',
+    xlsx: true,
+  },
+  {
+    id: 'pph21-gaji',
+    country: 'ID',
+    countryLabel: 'Indonesia',
+    niche: 'tax',
+    nicheTag: 'Pajak & Gaji • High Search ID',
+    searchCue: '>30K/mo',
+    labelId: 'Kalkulator Gaji Bersih & PPh 21 TER + Slip .xlsx',
+    labelEn: 'Net Salary & PPh 21 TER Calculator + .xlsx',
+    category: 'Kalkulator Finansial / Bisnis / Pajak',
+    name: 'Kalkulator Gaji Bersih (Take Home Pay) & Simulasi Potongan PPh 21 TER + Slip Excel (.xlsx)',
+    toolId: 'kalkulator-gaji-bersih',
+    keyword: 'kalkulator gaji bersih take home pay dan potongan pajak',
+    audience: 'karyawan swasta, HRD, dan freelancer di Indonesia',
+    inputs:
+      'Gaji pokok bulanan, tunjangan tetap, status PTKP (TK/0, K/0, K/1, K/2), iuran BPJS Kesehatan & Ketenagakerjaan (%), serta bonus/lembur',
+    formula:
+      'Penghasilan Bruto = Gaji Pokok + Tunjangan + Bonus; Potongan BPJS = Bruto × Persentase Iuran; Estimasi Pajak Bulanan = Bruto × Tarif Efektif sesuai kategori PTKP; Take Home Pay = Bruto - Total Potongan',
+    schema: 'FinancialProduct',
+    height: 580,
+    language: 'Bahasa Indonesia',
+    xlsx: true,
+  },
+  {
+    id: 'konverter-tanah',
+    country: 'ID',
+    countryLabel: 'Indonesia',
+    niche: 'mortgage',
+    nicheTag: 'Properti & Konverter • High Search ID',
+    searchCue: '>15K/mo',
+    labelId: 'Konverter Luas Tanah & Estimasi Biaya Bangunan + .xlsx',
+    labelEn: 'Land Area Converter & Build Cost Estimator + .xlsx',
+    category: 'Konverter Satuan / Unit Converter Multi-Skala',
+    name: 'Konverter Luas Tanah (m², Hektar, Ubin/Tumbak) & Estimasi RAB Bangunan',
+    toolId: 'konverter-tanah-rab',
+    keyword: 'konverter luas tanah tumbak ubin ke meter persegi dan estimasi rab',
+    audience: 'calon pembeli tanah, arsitek, kontraktor, dan pemilik rumah',
+    inputs:
+      'Luas lahan, satuan asal (m², Hektar, Are, Ubin/Tumbak 14m², Bata), rasio KDB bangunan (%), serta estimasi biaya bangun per m² (Rp)',
+    formula:
+      'Konversi serentak ke seluruh satuan (1 ha = 10.000 m², 1 tumbak/ubin = 14 m², 1 are = 100 m²); Luas Bangunan Maksimal = Luas m² × KDB%; Estimasi RAB Awal = Luas Bangunan × Biaya/m²',
+    schema: 'UtilitiesApplication',
+    height: 540,
+    language: 'Bahasa Indonesia',
+    xlsx: true,
+  },
+  {
+    id: 'rab-sekolah',
+    country: 'ID',
+    countryLabel: 'Indonesia',
+    niche: 'b2b-ecom',
+    nicheTag: 'Template Excel .xlsx • High Search ID',
+    searchCue: '>10K/mo',
+    labelId: 'Generator Template RAB Kegiatan / Sekolah (.xlsx)',
+    labelEn: 'Dynamic Budget & Event Planner (.xlsx) Generator',
+    category: 'Generator Template Excel (.xlsx) Berumus Aktif',
+    name: 'Generator Rencana Anggaran Biaya (RAB) Dinamis + Export Excel (.xlsx) Berumus',
+    toolId: 'generator-rab-dinamis',
+    keyword: 'contoh format rab kegiatan dan template excel otomatis',
+    audience: 'panitia kegiatan, guru/bendahara sekolah, komunitas, dan UKM',
+    inputs:
+      'Nama kegiatan, daftar pos anggaran (tambah/hapus baris item dinamis: nama item, volume, satuan, harga satuan, kategori), serta dana cadangan/pajak (%)',
+    formula:
+      'Subtotal per item = Volume × Harga Satuan; Total Anggaran Dasar = SUM(Subtotal); Dana Cadangan = Total Dasar × Cadangan%; Grand Total = Total Dasar + Dana Cadangan (di Excel pakai rumus =C*D dan =SUM)',
+    schema: 'EducationalApplication',
+    height: 620,
+    language: 'Bahasa Indonesia',
+    xlsx: true,
+  },
+];
+
 function clampTypoMax(value: unknown): number {
   const num = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(num)) return 2;
   return Math.max(1, Math.min(5, Math.round(num)));
+}
+
+function clampWidgetHeight(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return 560;
+  return Math.max(260, Math.min(1400, Math.round(num)));
+}
+
+function deriveSliderVariablesHint(inputsSpec: string): string {
+  const cleaned = (inputsSpec || '')
+    .replace(/\([^)]*\)/g, '')
+    .split(/[,;]/)
+    .map((part) => part.replace(/^\s*(?:dan|and|serta|plus)\s+/i, '').trim())
+    .filter(
+      (part) =>
+        part.length >= 4 &&
+        !/^(?:us state|state|province|region|country|currency|tax region|type|status|buyer|residency|pilihan|jenis)/i.test(
+          part
+        )
+    )
+    .slice(0, 4);
+
+  if (cleaned.length === 0) {
+    return 'Variabel numerik & persentase utama dalam formula (sinkron dua arah slider <-> kolom angka)';
+  }
+  return cleaned.join(', ');
 }
 
 function loadSavedDraft(): PromptBuilderDraft {
@@ -240,6 +1258,16 @@ function loadSavedDraft(): PromptBuilderDraft {
       ruleNoH1: typeof parsed.ruleNoH1 === 'boolean' ? parsed.ruleNoH1 : true,
       ruleSingleMdFile:
         typeof parsed.ruleSingleMdFile === 'boolean' ? parsed.ruleSingleMdFile : true,
+      ruleHelpfulDepthFaq:
+        typeof parsed.ruleHelpfulDepthFaq === 'boolean' ? parsed.ruleHelpfulDepthFaq : true,
+      ruleHelpfulMinWords: Math.max(
+        500,
+        Math.min(2500, Math.round(Number(parsed.ruleHelpfulMinWords) || 800))
+      ),
+      ruleVisitorNeedsSection:
+        typeof parsed.ruleVisitorNeedsSection === 'boolean'
+          ? parsed.ruleVisitorNeedsSection
+          : true,
       humanTouchEnabled:
         typeof parsed.humanTouchEnabled === 'boolean' ? parsed.humanTouchEnabled : false,
       humanFirstHandExp:
@@ -374,6 +1402,109 @@ function loadSavedDraft(): PromptBuilderDraft {
             )
           ).slice(0, 8)
         : [],
+      widgetTargetMode:
+        parsed.widgetTargetMode === 'aistudio-button' ||
+        parsed.widgetTargetMode === 'markdown-block' ||
+        parsed.widgetTargetMode === 'both'
+          ? parsed.widgetTargetMode
+          : DEFAULT_DRAFT.widgetTargetMode,
+      widgetToolCategory:
+        typeof parsed.widgetToolCategory === 'string' && parsed.widgetToolCategory.trim()
+          ? parsed.widgetToolCategory
+          : DEFAULT_DRAFT.widgetToolCategory,
+      widgetToolName:
+        typeof parsed.widgetToolName === 'string' ? parsed.widgetToolName : DEFAULT_DRAFT.widgetToolName,
+      widgetToolId:
+        typeof parsed.widgetToolId === 'string' ? parsed.widgetToolId : DEFAULT_DRAFT.widgetToolId,
+      widgetSeoKeyword:
+        typeof parsed.widgetSeoKeyword === 'string'
+          ? parsed.widgetSeoKeyword
+          : DEFAULT_DRAFT.widgetSeoKeyword,
+      widgetTargetAudience:
+        typeof parsed.widgetTargetAudience === 'string'
+          ? parsed.widgetTargetAudience
+          : DEFAULT_DRAFT.widgetTargetAudience,
+      widgetInputsSpec:
+        typeof parsed.widgetInputsSpec === 'string'
+          ? parsed.widgetInputsSpec
+          : DEFAULT_DRAFT.widgetInputsSpec,
+      widgetFormulaSpec:
+        typeof parsed.widgetFormulaSpec === 'string'
+          ? parsed.widgetFormulaSpec
+          : DEFAULT_DRAFT.widgetFormulaSpec,
+      widgetOutputKpi:
+        typeof parsed.widgetOutputKpi === 'boolean'
+          ? parsed.widgetOutputKpi
+          : DEFAULT_DRAFT.widgetOutputKpi,
+      widgetOutputChartBar:
+        typeof parsed.widgetOutputChartBar === 'boolean'
+          ? parsed.widgetOutputChartBar
+          : DEFAULT_DRAFT.widgetOutputChartBar,
+      widgetOutputTable:
+        typeof parsed.widgetOutputTable === 'boolean'
+          ? parsed.widgetOutputTable
+          : DEFAULT_DRAFT.widgetOutputTable,
+      widgetOutputCopyBtn:
+        typeof parsed.widgetOutputCopyBtn === 'boolean'
+          ? parsed.widgetOutputCopyBtn
+          : DEFAULT_DRAFT.widgetOutputCopyBtn,
+      widgetOutputXlsxExport:
+        typeof parsed.widgetOutputXlsxExport === 'boolean'
+          ? parsed.widgetOutputXlsxExport
+          : DEFAULT_DRAFT.widgetOutputXlsxExport,
+      widgetSchemaType:
+        typeof parsed.widgetSchemaType === 'string' && parsed.widgetSchemaType.trim()
+          ? parsed.widgetSchemaType
+          : DEFAULT_DRAFT.widgetSchemaType,
+      widgetInitialHeight: clampWidgetHeight(parsed.widgetInitialHeight),
+      widgetLanguage:
+        typeof parsed.widgetLanguage === 'string' && parsed.widgetLanguage.trim()
+          ? parsed.widgetLanguage
+          : DEFAULT_DRAFT.widgetLanguage,
+      widgetIncludeSeoArticle:
+        typeof parsed.widgetIncludeSeoArticle === 'boolean'
+          ? parsed.widgetIncludeSeoArticle
+          : DEFAULT_DRAFT.widgetIncludeSeoArticle,
+      widgetIncludeVisitorNeeds:
+        typeof parsed.widgetIncludeVisitorNeeds === 'boolean'
+          ? parsed.widgetIncludeVisitorNeeds
+          : DEFAULT_DRAFT.widgetIncludeVisitorNeeds,
+      widgetRuleSandboxTheme:
+        typeof parsed.widgetRuleSandboxTheme === 'boolean'
+          ? parsed.widgetRuleSandboxTheme
+          : DEFAULT_DRAFT.widgetRuleSandboxTheme,
+      widgetRuleNoExternalCdn:
+        typeof parsed.widgetRuleNoExternalCdn === 'boolean'
+          ? parsed.widgetRuleNoExternalCdn
+          : DEFAULT_DRAFT.widgetRuleNoExternalCdn,
+      widgetRulePureOoxmlXlsx:
+        typeof parsed.widgetRulePureOoxmlXlsx === 'boolean'
+          ? parsed.widgetRulePureOoxmlXlsx
+          : DEFAULT_DRAFT.widgetRulePureOoxmlXlsx,
+      widgetRuleSeoAdsenseGuard:
+        typeof parsed.widgetRuleSeoAdsenseGuard === 'boolean'
+          ? parsed.widgetRuleSeoAdsenseGuard
+          : DEFAULT_DRAFT.widgetRuleSeoAdsenseGuard,
+      widgetEnableVariableSliders:
+        typeof parsed.widgetEnableVariableSliders === 'boolean'
+          ? parsed.widgetEnableVariableSliders
+          : DEFAULT_DRAFT.widgetEnableVariableSliders,
+      widgetSliderVariablesSpec:
+        typeof parsed.widgetSliderVariablesSpec === 'string'
+          ? parsed.widgetSliderVariablesSpec
+          : DEFAULT_DRAFT.widgetSliderVariablesSpec,
+      widgetSliderImpactNarration:
+        typeof parsed.widgetSliderImpactNarration === 'boolean'
+          ? parsed.widgetSliderImpactNarration
+          : DEFAULT_DRAFT.widgetSliderImpactNarration,
+      widgetSliderScenarioPresets:
+        typeof parsed.widgetSliderScenarioPresets === 'boolean'
+          ? parsed.widgetSliderScenarioPresets
+          : DEFAULT_DRAFT.widgetSliderScenarioPresets,
+      widgetSliderSensitivityMatrix:
+        typeof parsed.widgetSliderSensitivityMatrix === 'boolean'
+          ? parsed.widgetSliderSensitivityMatrix
+          : DEFAULT_DRAFT.widgetSliderSensitivityMatrix,
     };
   } catch {
     return DEFAULT_DRAFT;
@@ -415,26 +1546,31 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   onBack,
   onBackToEditor,
   onOpenNoteInEditor,
+  onOpenWidgetEditor,
   onOpenImport,
   stage3Preset = null,
   notes = [],
   en,
 }) => {
   const [draft, setDraft] = useState<PromptBuilderDraft>(() => loadSavedDraft());
-  const [activeStep, setActiveStep] = useState<'all' | 1 | 2 | 3>(() =>
+  const [activeStep, setActiveStep] = useState<'all' | 1 | 2 | 3 | 'widget'>(() =>
     stage3Preset ? 3 : 'all'
   );
-  const [copiedStage, setCopiedStage] = useState<1 | 2 | 3 | null>(null);
+  const [copiedStage, setCopiedStage] = useState<1 | 2 | 3 | 'widget' | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const [selectedNoteSlug, setSelectedNoteSlug] = useState<string>(
     () => stage3Preset?.slug || loadSavedDraft().stage3SelectedNoteSlug || ''
   );
   const [stage3NoteQuery, setStage3NoteQuery] = useState('');
   const [stage3StatusFilter, setStage3StatusFilter] = useState<'all' | 'draft' | 'published'>('all');
+  const [widgetCountryFilter, setWidgetCountryFilter] = useState<'ALL' | WidgetCountryCode>('ALL');
+  const [widgetNicheFilter, setWidgetNicheFilter] = useState<'ALL' | WidgetNicheCode>('ALL');
+  const [widgetIdeaQuery, setWidgetIdeaQuery] = useState('');
 
   const stage1Ref = useRef<HTMLElement | null>(null);
   const stage2Ref = useRef<HTMLElement | null>(null);
   const stage3Ref = useRef<HTMLElement | null>(null);
+  const widgetRef = useRef<HTMLElement | null>(null);
   const proposalStage2InputRef = useRef<HTMLTextAreaElement | null>(null);
   const stage3TextInputRef = useRef<HTMLTextAreaElement | null>(null);
   const lastAppliedPresetNonceRef = useRef<number | null>(null);
@@ -639,6 +1775,35 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       }
     }
 
+    if (draft.ruleHelpfulDepthFaq || draft.ruleVisitorNeedsSection) {
+      const minWords = Math.max(
+        500,
+        Math.min(2500, Math.round(Number(draft.ruleHelpfulMinWords) || 800))
+      );
+      lines.push('');
+      lines.push(
+        'Struktur Kedalaman Artikel (Lolos Filter Thin Content AdSense & Helpful Content Google):'
+      );
+      if (draft.ruleHelpfulDepthFaq) {
+        lines.push(
+          `- Panjang narasi informatif minimal ${minWords} kata agar pembahasan tuntas, bernilai guna tinggi, dan lolos filter Thin Content AdSense maupun Helpful Content Google.`
+        );
+        lines.push(
+          '- Awali artikel dengan 1–2 paragraf pengantar yang langsung menjawab intensi pencarian (search intent) pembaca tanpa basa-basi klise.'
+        );
+      }
+      if (draft.ruleVisitorNeedsSection) {
+        lines.push(
+          '- Sertakan bagian paragraf khusus dengan subjudul ## Siapa Saja Visitor yang Membutuhkan Informasi, Strategi, Rumus, atau Alat Ini? — jelaskan secara konkret siapa saja segmen pembaca yang membutuhkan informasi/artikel/keterangan/strategi/rumus/alat/tools pada bahasan ini, situasi nyata kapan mereka memerlukannya, dan keputusan apa yang langsung terbantu.'
+        );
+      }
+      if (draft.ruleHelpfulDepthFaq) {
+        lines.push(
+          '- Sertakan subjudul ## Pertanyaan Umum (FAQ) di bagian akhir sebelum penutup (berisi 3–5 pertanyaan nyata pembaca beserta jawaban ringkas, jujur, dan aplikatif).'
+        );
+      }
+    }
+
     if (draft.ruleSingleMdFile) {
       lines.push('');
       lines.push(
@@ -654,6 +1819,9 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     draft.ruleSeoEeat,
     draft.ruleNoH1,
     draft.ruleSingleMdFile,
+    draft.ruleHelpfulDepthFaq,
+    draft.ruleHelpfulMinWords,
+    draft.ruleVisitorNeedsSection,
     draft.columnistBriefEnabled,
     draft.var_bidang,
     draft.var_target_reader1,
@@ -853,9 +2021,215 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     return trimmed.split(/\s+/).filter(Boolean).length;
   }, [draft.stage3DraftText]);
 
-  const handleCopyPrompt = async (stage: 1 | 2 | 3) => {
+  const widgetToolsPrompt = useMemo(() => {
+    const toolName = draft.widgetToolName.trim() || '[Nama/Judul Widget Alat Interaktif]';
+    const cleanToolId =
+      draft.widgetToolId
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'alat-interaktif-kustom';
+    const category = draft.widgetToolCategory.trim() || 'Kalkulator / Konverter Interaktif';
+    const keyword = draft.widgetSeoKeyword.trim() || '[kata kunci SEO target]';
+    const audience = draft.widgetTargetAudience.trim() || '[target pembaca]';
+    const inputs = draft.widgetInputsSpec.trim() || '[daftar kolom input pengguna]';
+    const formula = draft.widgetFormulaSpec.trim() || '[rumus / logika perhitungan]';
+    const schema = draft.widgetSchemaType.trim() || 'UtilitiesApplication';
+    const height = clampWidgetHeight(draft.widgetInitialHeight);
+    const lang = draft.widgetLanguage.trim() || 'Bahasa Indonesia';
+
+    const outputs: string[] = [];
+    if (draft.widgetOutputKpi) {
+      outputs.push('Kartu ringkasan KPI angka utama (real-time saat input berubah, tabular-nums)');
+    }
+    if (draft.widgetOutputChartBar) {
+      outputs.push('Bar / visualisasi rasio perbandingan antar komponen hasil');
+    }
+    if (draft.widgetOutputTable) {
+      outputs.push('Tabel rincian / simulasi / daftar konversi yang responsif di layar HP maupun desktop');
+    }
+    if (draft.widgetOutputCopyBtn) {
+      outputs.push('Tombol salin hasil cepat (1 klik)');
+    }
+    if (draft.widgetOutputXlsxExport) {
+      outputs.push('Tombol Download Template Excel (.xlsx) dengan rumus Excel aktif');
+    }
+
+    const lines: string[] = [];
+
+    if (draft.widgetTargetMode === 'aistudio-button') {
+      lines.push(
+        'Perintah untuk AI Studio: Buatkan fitur + tombol preset widget interaktif baru di editor Mind Log mengikuti arsitektur Blok Widget Terisolasi (Opsi 1 / :::widget{...}) agar bisa langsung disisipkan ke artikel dari modal "Widget Alat JS (PoC)".'
+      );
+    } else if (draft.widgetTargetMode === 'markdown-block') {
+      lines.push(
+        'Perintah untuk AI: Buatkan kode widget interaktif terisolasi dalam format blok :::widget{...} ... ::: (Opsi 1 Mind Log) beserta artikel SEO lengkapnya agar siap saya copy-paste ke editor atau impor ke artikel.'
+      );
+    } else {
+      lines.push(
+        'Perintah untuk AI Studio: Buatkan preset tombol widget interaktif baru di modal "Widget Alat JS (PoC)" pada editor Mind Log sekaligus paket template artikel SEO + AdSense lengkapnya menggunakan arsitektur Blok Widget Terisolasi (Opsi 1 / :::widget{...}).'
+      );
+    }
+
+    lines.push('');
+    lines.push('1. SPESIFIKASI ALAT & FORMULA:');
+    lines.push(`- Nama / Judul Widget: ${toolName}`);
+    lines.push(`- ID Blok Unik: ${cleanToolId}`);
+    lines.push(`- Kategori Alat: ${category}`);
+    lines.push(`- Bahasa Antarmuka & Artikel: ${lang}`);
+    lines.push(`- Target Kata Kunci SEO: ${keyword}`);
+    lines.push(`- Target Pembaca: ${audience}`);
+    lines.push(`- Kategori Schema.org (JSON-LD WebApplication): ${schema}`);
+    lines.push(`- Tinggi Awal Wadah (Anti-CLS): ${height} px`);
+    lines.push(`- Input Pengguna yang Harus Ada: ${inputs}`);
+    lines.push(`- Rumus / Logika Perhitungan Wajib: ${formula}`);
+    lines.push(
+      `- Elemen Output di Dalam Widget: ${
+        outputs.length > 0 ? outputs.join('; ') : 'Hasil perhitungan real-time yang rapi dan jelas'
+      }.`
+    );
+
+    lines.push('');
+    lines.push('2. ATURAN ARSITEKTUR BLOK WIDGET TERISOLASI (POIN WAJIB OPSI 1):');
+    lines.push(
+      `- Format Blok Penanda: Bungkus HTML + <style> + <script> di dalam tag blok persis berikut (pembuka dan penutup ::: wajib berdiri sendiri di barisnya):\n  :::widget{id="${cleanToolId}" title="${toolName}" height="${height}" schema="${schema}"}\n  ...kode widget...\n  :::`
+    );
+    lines.push(
+      '- Anti-Pecah Parser: DILARANG menulis baris yang hanya berisi ":::" di dalam komentar, string JS, maupun CSS widget.'
+    );
+
+    if (draft.widgetRuleSandboxTheme) {
+      lines.push(
+        '- Isolasi Sandbox & Sinkronisasi Tema: Widget dirender di dalam <iframe sandbox="allow-scripts allow-downloads allow-forms"> tanpa allow-same-origin. Jangan mengakses localStorage, sessionStorage, cookie, atau DOM halaman induk. Gunakan CSS variables bawaan host (--ml-bg, --ml-surface, --ml-surface-alt, --ml-text, --ml-muted, --ml-border, --ml-accent) agar otomatis cocok di mode terang, mode gelap, dan semua palet tema.'
+      );
+    }
+
+    if (draft.widgetRuleNoExternalCdn) {
+      lines.push(
+        '- Zero External CDN & Core Web Vitals: Tulis seluruh HTML, CSS, dan Vanilla JavaScript secara mandiri (tanpa <script src="https://..."> atau stylesheet eksternal) supaya LCP/INP tetap secepat halaman statis dan tahan pemblokiran jaringan.'
+      );
+    }
+
+    if (draft.widgetOutputXlsxExport && draft.widgetRulePureOoxmlXlsx) {
+      lines.push(
+        '- Generator Excel (.xlsx) OOXML Murni Berumus Aktif: Bangun file .xlsx asli di browser menggunakan Store ZIP + CRC32 + XML OOXML ([Content_Types].xml, xl/workbook.xml, xl/styles.xml, xl/worksheets/sheet1.xml). Wajib menyertakan rumus Excel native di tag <f>...</f> (misalnya SUM, perkalian/pengurangan antar-sel) beserta format angka (#,##0), header berwarna, dan lebar kolom rapi. DILARANG memakai trik tabel HTML yang diberi ekstensi .xls agar Microsoft Excel & Google Sheets tidak memunculkan peringatan file korup/berbeda format.'
+      );
+    }
+
+    if (draft.widgetEnableVariableSliders) {
+      const sliderVars =
+        draft.widgetSliderVariablesSpec.trim() || deriveSliderVariablesHint(inputs);
+      lines.push('');
+      lines.push('2B. PANEL SLIDER VARIABEL FORMULA & SIMULASI MULTI-SUDUT PANDANG (WHAT-IF):');
+      lines.push(
+        `- Slider Variabel Sinkron Dua Arah (<input type="range"> <-> <input type="number">): Sediakan panel slider interaktif khusus untuk mengubah nilai variabel kunci pada formula (${sliderVars}) lengkap dengan batas min/max/step yang realistis dan label nilai aktif. Setiap pergeseran slider wajib langsung memperbarui input angka, seluruh KPI hasil, bar rasio, dan tabel tanpa delay maupun layout shift (dan sebaliknya jika user mengetik angka manual).`
+      );
+      if (draft.widgetSliderImpactNarration) {
+        lines.push(
+          '- Penjelasan Arti Perubahan Variabel Terhadap Hasil (Live Impact Insight): Tampilkan kotak analisis dinamis yang otomatis membaca posisi slider saat ini dibanding kondisi awal/baseline, lalu menjelaskan dengan bahasa sederhana APA ARTI perubahan tersebut terhadap hasil akhir (misal: selisih nominal & persen perubahan output, pergeseran titik impas/BEP, perubahan rasio aman/risiko, serta implikasi keputusan bagi pengguna).'
+        );
+      }
+      if (draft.widgetSliderScenarioPresets) {
+        lines.push(
+          '- Tombol Perspektif Skenario Cepat: Sertakan 3 tombol skenario di atas slider (misalnya "Konservatif / Pesimistis", "Moderat / Dasar", dan "Optimistis / Agresif") yang sekali klik menggeser seluruh slider variabel ke kombinasi masing-masing sudut pandang agar pengguna bisa melihat berbagai kemungkinan hasil dengan cepat.'
+        );
+      }
+      if (draft.widgetSliderSensitivityMatrix) {
+        lines.push(
+          '- Matriks Sensitivitas Mini: Tambahkan tabel ringkas perbandingan hasil jika variabel pendorong utama digeser bertahap (misal -20%, -10%, Posisi Saat Ini, +10%, +20% atau variasi poin persentase) agar pembaca langsung memahami sensitivitas formula dari banyak sudut pandang.'
+        );
+      }
+    }
+
+    if (
+      draft.widgetRuleSeoAdsenseGuard ||
+      draft.widgetIncludeSeoArticle ||
+      draft.widgetIncludeVisitorNeeds
+    ) {
+      lines.push('');
+      lines.push('3. ATURAN SEO SERP, TOC, SKEMA & KEAMANAN ADSENSE:');
+      if (draft.widgetIncludeSeoArticle) {
+        lines.push(
+          draft.widgetIncludeVisitorNeeds
+            ? '- Susun Artikel Lengkap di Luar Blok Widget (minimal 500–800 kata narasi informatif agar lolos filter Thin Content AdSense & Helpful Content Google) dengan urutan: (a) 1–2 paragraf pengantar yang menjawab intensi pencarian, (b) Blok :::widget{...}, (c) Subjudul ## Cara Menggunakan & Penjelasan Rumus Manual, (d) Tabel Referensi/Perbandingan dalam Markdown murni, (e) Bagian paragraf "Siapa Saja Visitor yang Membutuhkan Informasi, Strategi, Rumus, atau Alat Ini?", dan (f) Subjudul ## Pertanyaan Umum (FAQ).'
+            : '- Susun Artikel Lengkap di Luar Blok Widget (minimal 500–800 kata narasi informatif agar lolos filter Thin Content AdSense & Helpful Content Google) dengan urutan: (a) 1–2 paragraf pengantar yang menjawab intensi pencarian, (b) Blok :::widget{...}, (c) Subjudul ## Cara Menggunakan & Penjelasan Rumus Manual, (d) Tabel Referensi/Perbandingan dalam Markdown murni, dan (e) Subjudul ## Pertanyaan Umum (FAQ).'
+        );
+      }
+      if (draft.widgetIncludeVisitorNeeds) {
+        lines.push(
+          `- Bagian Paragraf Profil Visitor (Wajib di Luar Blok Widget): Sertakan subjudul dan paragraf khusus yang menjawab "Siapa sajakah visitor yang membutuhkan informasi, artikel, keterangan, strategi, rumus, atau alat/tools ini?" — petakan segmen pembaca (${audience}) beserta situasi nyata di lapangan, masalah spesifik yang dihadapi, dan manfaat langsung dari rumus maupun alat ini.`
+        );
+      }
+      if (draft.widgetRuleSeoAdsenseGuard || draft.widgetIncludeSeoArticle) {
+        lines.push(
+          '- Jangan menaruh tag H1 (# atau <h1>) di dalam isi artikel karena judul artikel sudah otomatis menjadi H1 tunggal.'
+        );
+        lines.push(
+          '- Pastikan seluruh teks edukasi, rumus, tabel Markdown, dan FAQ berada di LUAR blok :::widget{...} supaya cuplikan meta description, Daftar Isi (TOC), kata kunci artikel terkait, JSON-LD WebApplication, serta pemecah otomatis iklan Mid-Article & Baca Juga berjalan normal tanpa pernah memotong atau merusak widget.'
+        );
+        lines.push(
+          '- Jaga jarak aman tombol aksi (Hitung / Reset / Download .xlsx) dengan pinggir wadah agar tidak pernah memicu Layout Shift (CLS) atau accidental clicks di dekat slot AdSense.'
+        );
+      }
+    }
+
+    if (draft.widgetTargetMode !== 'markdown-block') {
+      lines.push('');
+      lines.push('4. KELUARAN YANG DIMINTA DARI AI STUDIO:');
+      lines.push(
+        '- Tambahkan preset tombol baru untuk alat ini ke daftar preset di editor (file preset widget PoC & modal Widget Alat JS) sehingga saya bisa memilihnya lewat tombol di toolbar editor: baik untuk menyisipkan blok :::widget{...} saja maupun memuat draf artikel SEO lengkapnya ke editor dalam 1 klik.'
+      );
+      lines.push(
+        '- Pertahankan seluruh tombol preset PoC yang sudah ada sebelumnya agar tidak terhapus, lalu verifikasi compile dan lint hingga bersih.'
+      );
+    } else {
+      lines.push('');
+      lines.push('4. FORMAT KELUARAN:');
+      lines.push(
+        '- Berikan langsung hasil lengkap dalam format Markdown siap copy-paste (atau siap simpan jadi file .md untuk menu IMPORT) tanpa pengantar/penutup obrolan.'
+      );
+    }
+
+    return lines.join('\n');
+  }, [
+    draft.widgetTargetMode,
+    draft.widgetToolCategory,
+    draft.widgetToolName,
+    draft.widgetToolId,
+    draft.widgetSeoKeyword,
+    draft.widgetTargetAudience,
+    draft.widgetInputsSpec,
+    draft.widgetFormulaSpec,
+    draft.widgetOutputKpi,
+    draft.widgetOutputChartBar,
+    draft.widgetOutputTable,
+    draft.widgetOutputCopyBtn,
+    draft.widgetOutputXlsxExport,
+    draft.widgetSchemaType,
+    draft.widgetInitialHeight,
+    draft.widgetLanguage,
+    draft.widgetIncludeSeoArticle,
+    draft.widgetIncludeVisitorNeeds,
+    draft.widgetRuleSandboxTheme,
+    draft.widgetRuleNoExternalCdn,
+    draft.widgetRulePureOoxmlXlsx,
+    draft.widgetRuleSeoAdsenseGuard,
+    draft.widgetEnableVariableSliders,
+    draft.widgetSliderVariablesSpec,
+    draft.widgetSliderImpactNarration,
+    draft.widgetSliderScenarioPresets,
+    draft.widgetSliderSensitivityMatrix,
+  ]);
+
+  const handleCopyPrompt = async (stage: 1 | 2 | 3 | 'widget') => {
     const text =
-      stage === 1 ? stage1Prompt : stage === 2 ? stage2Prompt : stage3Prompt;
+      stage === 1
+        ? stage1Prompt
+        : stage === 2
+        ? stage2Prompt
+        : stage === 3
+        ? stage3Prompt
+        : widgetToolsPrompt;
     const ok = await copyTextWithFallback(text);
     if (ok) {
       if (stage === 3 && activeStage3NoteSlug) {
@@ -870,7 +2244,11 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       }
       setCopiedStage(stage);
       setCopyToast(
-        en
+        stage === 'widget'
+          ? en
+            ? 'Widget Tools prompt copied to clipboard!'
+            : 'Prompt Widget Tools berhasil disalin ke clipboard!'
+          : en
           ? `Stage ${stage} prompt copied to clipboard!`
           : `Prompt Tahap ${stage} berhasil disalin ke clipboard!`
       );
@@ -878,6 +2256,69 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
         setCopiedStage((prev) => (prev === stage ? null : prev));
       }, 2200);
     }
+  };
+
+  const handleResetWidgetTools = () => {
+    setDraft((prev) => ({
+      ...prev,
+      widgetTargetMode: DEFAULT_DRAFT.widgetTargetMode,
+      widgetToolCategory: DEFAULT_DRAFT.widgetToolCategory,
+      widgetToolName: DEFAULT_DRAFT.widgetToolName,
+      widgetToolId: DEFAULT_DRAFT.widgetToolId,
+      widgetSeoKeyword: DEFAULT_DRAFT.widgetSeoKeyword,
+      widgetTargetAudience: DEFAULT_DRAFT.widgetTargetAudience,
+      widgetInputsSpec: DEFAULT_DRAFT.widgetInputsSpec,
+      widgetFormulaSpec: DEFAULT_DRAFT.widgetFormulaSpec,
+      widgetOutputKpi: DEFAULT_DRAFT.widgetOutputKpi,
+      widgetOutputChartBar: DEFAULT_DRAFT.widgetOutputChartBar,
+      widgetOutputTable: DEFAULT_DRAFT.widgetOutputTable,
+      widgetOutputCopyBtn: DEFAULT_DRAFT.widgetOutputCopyBtn,
+      widgetOutputXlsxExport: DEFAULT_DRAFT.widgetOutputXlsxExport,
+      widgetSchemaType: DEFAULT_DRAFT.widgetSchemaType,
+      widgetInitialHeight: DEFAULT_DRAFT.widgetInitialHeight,
+      widgetLanguage: DEFAULT_DRAFT.widgetLanguage,
+      widgetIncludeSeoArticle: DEFAULT_DRAFT.widgetIncludeSeoArticle,
+      widgetIncludeVisitorNeeds: DEFAULT_DRAFT.widgetIncludeVisitorNeeds,
+      widgetRuleSandboxTheme: DEFAULT_DRAFT.widgetRuleSandboxTheme,
+      widgetRuleNoExternalCdn: DEFAULT_DRAFT.widgetRuleNoExternalCdn,
+      widgetRulePureOoxmlXlsx: DEFAULT_DRAFT.widgetRulePureOoxmlXlsx,
+      widgetRuleSeoAdsenseGuard: DEFAULT_DRAFT.widgetRuleSeoAdsenseGuard,
+      widgetEnableVariableSliders: DEFAULT_DRAFT.widgetEnableVariableSliders,
+      widgetSliderVariablesSpec: DEFAULT_DRAFT.widgetSliderVariablesSpec,
+      widgetSliderImpactNarration: DEFAULT_DRAFT.widgetSliderImpactNarration,
+      widgetSliderScenarioPresets: DEFAULT_DRAFT.widgetSliderScenarioPresets,
+      widgetSliderSensitivityMatrix: DEFAULT_DRAFT.widgetSliderSensitivityMatrix,
+    }));
+    setCopyToast(null);
+  };
+
+  const filteredWidgetIdeas = useMemo(() => {
+    const q = widgetIdeaQuery.trim().toLowerCase();
+    return WIDGET_QUICK_IDEAS.filter((idea) => {
+      if (widgetCountryFilter !== 'ALL' && idea.country !== widgetCountryFilter) return false;
+      if (widgetNicheFilter !== 'ALL' && idea.niche !== widgetNicheFilter) return false;
+      if (!q) return true;
+      const haystack = `${idea.labelId} ${idea.labelEn} ${idea.countryLabel} ${idea.nicheTag} ${idea.keyword} ${idea.audience}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [widgetCountryFilter, widgetNicheFilter, widgetIdeaQuery]);
+
+  const applyWidgetQuickIdea = (idea: WidgetQuickIdea) => {
+    setDraft((prev) => ({
+      ...prev,
+      widgetToolCategory: idea.category,
+      widgetToolName: idea.name,
+      widgetToolId: idea.toolId,
+      widgetSeoKeyword: idea.keyword,
+      widgetTargetAudience: idea.audience,
+      widgetInputsSpec: idea.inputs,
+      widgetFormulaSpec: idea.formula,
+      widgetSchemaType: idea.schema,
+      widgetInitialHeight: idea.height,
+      widgetLanguage: idea.language,
+      widgetOutputXlsxExport: idea.xlsx,
+      widgetSliderVariablesSpec: deriveSliderVariablesHint(idea.inputs),
+    }));
   };
 
   const handleResetStage1 = () => {
@@ -901,6 +2342,9 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       ruleSeoEeat: true,
       ruleNoH1: true,
       ruleSingleMdFile: true,
+      ruleHelpfulDepthFaq: true,
+      ruleHelpfulMinWords: 800,
+      ruleVisitorNeedsSection: true,
       humanTouchEnabled: false,
       humanFirstHandExp: true,
       humanAiCadence: true,
@@ -1145,13 +2589,14 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
 
         {/* View Stepper & Quick Actions */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-1">
+          <div className="inline-flex flex-wrap items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-1">
             {(
               [
                 { id: 'all' as const, label: en ? 'All Stages' : 'Semua Tahap' },
                 { id: 1 as const, label: en ? 'Stage 1' : 'Tahap 1' },
                 { id: 2 as const, label: en ? 'Stage 2' : 'Tahap 2' },
                 { id: 3 as const, label: en ? 'Stage 3' : 'Tahap 3' },
+                { id: 'widget' as const, label: en ? 'Widget Tools' : 'Widget Tools' },
               ] as const
             ).map((stepItem) => (
               <button
@@ -1601,6 +3046,67 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                       diimpor ke code pengimpor artikel.
                     </span>
                   </label>
+
+                  <div className="pt-2 mt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.ruleHelpfulDepthFaq}
+                          onChange={(e) => updateField('ruleHelpfulDepthFaq', e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                        />
+                        <span>
+                          <strong>Kedalaman SEO &amp; AdSense:</strong> Minimal kata narasi
+                          informatif (lolos filter Thin Content AdSense &amp; Helpful Content
+                          Google), 1–2 paragraf pengantar penjawab intensi pencarian, serta subjudul{' '}
+                          <code className="font-mono">## Pertanyaan Umum (FAQ)</code>.
+                        </span>
+                      </label>
+                      {draft.ruleHelpfulDepthFaq && (
+                        <div className="flex items-center gap-1.5 pl-6 sm:pl-0 shrink-0">
+                          <label
+                            htmlFor="pb-s2-min-words"
+                            className="text-[11px] font-medium text-slate-600 dark:text-slate-400"
+                          >
+                            Min. kata:
+                          </label>
+                          <input
+                            id="pb-s2-min-words"
+                            type="number"
+                            min={500}
+                            max={2500}
+                            step={100}
+                            value={draft.ruleHelpfulMinWords}
+                            onChange={(e) =>
+                              updateField(
+                                'ruleHelpfulMinWords',
+                                Math.max(500, Math.min(2500, Math.round(Number(e.target.value) || 800)))
+                              )
+                            }
+                            className="w-20 px-2 py-1 text-xs font-mono text-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.ruleVisitorNeedsSection}
+                        onChange={(e) => updateField('ruleVisitorNeedsSection', e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                      />
+                      <span>
+                        <strong>Paragraf Profil &amp; Kebutuhan Visitor:</strong> Sertakan bagian{' '}
+                        <em>
+                          &ldquo;Siapa sajakah visitor yang membutuhkan informasi, artikel,
+                          keterangan, strategi, rumus, atau alat/tools ini?&rdquo;
+                        </em>{' '}
+                        beserta situasi nyata dan manfaatnya.
+                      </span>
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -2976,6 +4482,761 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* BAGIAN KHUSUS: PROMPT BUILDER WIDGET TOOLS (OPSI 1 ISOLATED WIDGET + SEO + ADSENSE) */}
+      {(activeStep === 'all' || activeStep === 'widget') && (
+        <section
+          ref={widgetRef}
+          className="rounded-xl border border-emerald-300/70 dark:border-emerald-800/70 bg-white dark:bg-slate-900/70 p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold bg-emerald-600 text-white">
+                  <Cpu className="w-3.5 h-3.5" />
+                </span>
+                <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
+                  {en
+                    ? 'PROMPT BUILDER WIDGET TOOLS — Isolated Interactive Tools (Option 1)'
+                    : 'PROMPT BUILDER WIDGET TOOLS — Generator Prompt Alat Interaktif Terisolasi (Opsi 1)'}
+                </h3>
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                  {en ? 'SEO · TOC · AdSense Safe' : 'Aman SEO · TOC · AdSense'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {en
+                  ? 'Generate a precision prompt instructing AI Studio to build a new isolated interactive widget preset button (calculator, unit converter, or formula-active .xlsx generator) ready to insert into full SEO articles.'
+                  : 'Rangkai prompt presisi untuk memerintahkan AI Studio membuat fitur/formula/tombol preset widget interaktif terisolasi baru (kalkulator, unit converter, atau generator .xlsx berumus) yang aman masuk ke artikel SEO + AdSense lengkap.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenWidgetEditor && (
+                <button
+                  type="button"
+                  onClick={onOpenWidgetEditor}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+                >
+                  <Calculator className="w-3.5 h-3.5" />
+                  <span>
+                    {en ? 'Open Editor (Widget Tool)' : 'Buka Editor (+ Widget Alat JS)'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetWidgetTools}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{en ? 'Reset' : 'Reset'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Column: Form Spesifikasi Widget Tools */}
+            <div className="lg:col-span-7 space-y-4">
+              {/* Target Perintah Prompt */}
+              <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3.5 space-y-2.5">
+                <span className="block text-xs font-display font-bold text-slate-900 dark:text-white">
+                  {en
+                    ? 'Prompt Target Mode'
+                    : 'Target Perintah Prompt'}
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'both' as const,
+                        titleId: 'Tombol Editor + Artikel SEO',
+                        titleEn: 'Editor Button + SEO Article',
+                        descId: 'Perintahkan AI Studio buat tombol preset di editor + draf artikel lengkap',
+                        descEn: 'Add editor preset button + complete SEO article template',
+                      },
+                      {
+                        id: 'aistudio-button' as const,
+                        titleId: 'Tombol Widget di Editor',
+                        titleEn: 'Editor Widget Button Only',
+                        descId: 'Fokus perintahkan AI Studio menambah preset tombol di modal Widget Alat JS',
+                        descEn: 'Focus on adding a new preset button in the editor widget modal',
+                      },
+                      {
+                        id: 'markdown-block' as const,
+                        titleId: 'Blok :::widget + Artikel .md',
+                        titleEn: 'Markdown :::widget + Article',
+                        descId: 'Hasilkan blok :::widget{...} + artikel lengkap siap copy-paste / IMPORT',
+                        descEn: 'Output :::widget{...} block + full SEO Markdown ready to paste',
+                      },
+                    ] as const
+                  ).map((mode) => {
+                    const active = draft.widgetTargetMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => updateField('widgetTargetMode', mode.id)}
+                        className={`text-left p-2.5 rounded-lg border transition-colors ${
+                          active
+                            ? 'border-emerald-600 bg-white dark:bg-slate-900 ring-1 ring-emerald-500'
+                            : 'border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-950/60 hover:bg-white dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold text-slate-900 dark:text-white">
+                          {en ? mode.titleEn : mode.titleId}
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {en ? mode.descEn : mode.descId}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ide Cepat Siap Pakai (High-CPC Tier-1 & ID) */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                      {en
+                        ? 'High-CPC Tool Blueprints (>1K/mo Search, 14 Target Markets):'
+                        : 'Contoh Ide Alat Siap Isi (1 Klik) — Niche CPC Tinggi (>1.000 Search/bln):'}
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      {en
+                        ? `Showing ${filteredWidgetIdeas.length} of ${WIDGET_QUICK_IDEAS.length} presets across USA States, AU, NZ, UK, CA, HK, CH, BE, DE, FR, SE, ES, SG & ID.`
+                        : `Menampilkan ${filteredWidgetIdeas.length} dari ${WIDGET_QUICK_IDEAS.length} preset untuk USA States, AU, NZ, UK, CA, HK, CH, BE, DE, FR, SE, ES, SG & Indonesia.`}
+                    </span>
+                  </div>
+                  {(widgetCountryFilter !== 'ALL' ||
+                    widgetNicheFilter !== 'ALL' ||
+                    widgetIdeaQuery.trim() !== '') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWidgetCountryFilter('ALL');
+                        setWidgetNicheFilter('ALL');
+                        setWidgetIdeaQuery('');
+                      }}
+                      className="px-2 py-1 text-[11px] font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-emerald-500"
+                    >
+                      {en ? 'Reset Filter' : 'Reset Filter'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select
+                    aria-label={en ? 'Filter by target country' : 'Filter negara target'}
+                    value={widgetCountryFilter}
+                    onChange={(e) =>
+                      setWidgetCountryFilter(e.target.value as 'ALL' | WidgetCountryCode)
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                  >
+                    {WIDGET_COUNTRY_FILTERS.map((country) => (
+                      <option key={country.code} value={country.code}>
+                        {en ? country.labelEn : country.labelId}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label={en ? 'Filter by high-CPC niche' : 'Filter niche CPC tinggi'}
+                    value={widgetNicheFilter}
+                    onChange={(e) =>
+                      setWidgetNicheFilter(e.target.value as 'ALL' | WidgetNicheCode)
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                  >
+                    {WIDGET_NICHE_FILTERS.map((niche) => (
+                      <option key={niche.code} value={niche.code}>
+                        {en ? niche.labelEn : niche.labelId}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={widgetIdeaQuery}
+                      onChange={(e) => setWidgetIdeaQuery(e.target.value)}
+                      placeholder={
+                        en ? 'Search mortgage, tax, solar, .xlsx...' : 'Cari mortgage, tax, kpr, solar...'
+                      }
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {filteredWidgetIdeas.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-3 text-center">
+                    {en
+                      ? 'No preset matches your current filter. Try resetting the filters.'
+                      : 'Tidak ada preset yang cocok dengan filter ini. Klik Reset Filter untuk melihat semua.'}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[290px] overflow-y-auto pr-1">
+                    {filteredWidgetIdeas.map((idea) => {
+                      const isSelected = draft.widgetToolId === idea.toolId;
+                      return (
+                        <button
+                          key={idea.id}
+                          type="button"
+                          onClick={() => applyWidgetQuickIdea(idea)}
+                          className={`text-left p-2.5 rounded-lg border transition-colors ${
+                            isSelected
+                              ? 'border-emerald-600 bg-white dark:bg-slate-900 ring-1 ring-emerald-500'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 hover:border-emerald-500'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            <span>{idea.countryLabel}</span>
+                            <span className="text-slate-500 dark:text-slate-400 font-normal">
+                              {idea.nicheTag} · {idea.searchCue}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[11px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                            {en ? idea.labelEn : idea.labelId}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            kw: {idea.keyword}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Identitas & Kategori Widget */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="pb-widget-name"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en ? 'Widget / Tool Title' : 'Nama / Judul Alat Interaktif'}
+                  </label>
+                  <input
+                    id="pb-widget-name"
+                    type="text"
+                    value={draft.widgetToolName}
+                    onChange={(e) => updateField('widgetToolName', e.target.value)}
+                    placeholder={
+                      en
+                        ? 'e.g. COGS & Profit Margin Calculator + Excel (.xlsx)'
+                        : 'Misal: Kalkulator HPP & Margin Profit UMKM + Excel (.xlsx)'
+                    }
+                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pb-widget-category"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en ? 'Tool Category' : 'Jenis / Kategori Alat'}
+                  </label>
+                  <select
+                    id="pb-widget-category"
+                    value={draft.widgetToolCategory}
+                    onChange={(e) => updateField('widgetToolCategory', e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  >
+                    {WIDGET_TOOL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pb-widget-id"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en ? 'Unique Widget Block ID' : 'ID Blok Unik (slug alat)'}
+                  </label>
+                  <input
+                    id="pb-widget-id"
+                    type="text"
+                    value={draft.widgetToolId}
+                    onChange={(e) => updateField('widgetToolId', e.target.value)}
+                    placeholder="kalkulator-hpp-umkm"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pb-widget-keyword"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en ? 'Primary SEO Keyword' : 'Target Kata Kunci SEO SERP'}
+                  </label>
+                  <input
+                    id="pb-widget-keyword"
+                    type="text"
+                    value={draft.widgetSeoKeyword}
+                    onChange={(e) => updateField('widgetSeoKeyword', e.target.value)}
+                    placeholder="cara menghitung hpp dan margin usaha"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pb-widget-audience"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en ? 'Target Reader / User' : 'Target Pembaca / Pengguna'}
+                  </label>
+                  <input
+                    id="pb-widget-audience"
+                    type="text"
+                    value={draft.widgetTargetAudience}
+                    onChange={(e) => updateField('widgetTargetAudience', e.target.value)}
+                    placeholder="pemilik UMKM, toko online, kuliner"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              {/* Input & Rumus */}
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="pb-widget-inputs"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en
+                      ? 'User Input Fields Inside the Tool'
+                      : 'Daftar Input Pengguna di Dalam Widget'}
+                  </label>
+                  <textarea
+                    id="pb-widget-inputs"
+                    rows={2}
+                    value={draft.widgetInputsSpec}
+                    onChange={(e) => updateField('widgetInputsSpec', e.target.value)}
+                    className="w-full px-3 py-2 text-xs leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pb-widget-formula"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                  >
+                    {en
+                      ? 'Formula / Calculation Logic'
+                      : 'Formula / Rumus & Logika Perhitungan'}
+                  </label>
+                  <textarea
+                    id="pb-widget-formula"
+                    rows={3}
+                    value={draft.widgetFormulaSpec}
+                    onChange={(e) => updateField('widgetFormulaSpec', e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* Output & Parameter Teknis */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="pb-widget-schema"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      Schema.org WebApplication
+                    </label>
+                    <select
+                      id="pb-widget-schema"
+                      value={draft.widgetSchemaType}
+                      onChange={(e) => updateField('widgetSchemaType', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="UtilitiesApplication">UtilitiesApplication</option>
+                      <option value="FinancialProduct">FinancialProduct</option>
+                      <option value="BusinessApplication">BusinessApplication</option>
+                      <option value="EducationalApplication">EducationalApplication</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="pb-widget-height"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      {en ? 'Initial Height (px)' : 'Tinggi Awal Anti-CLS (px)'}
+                    </label>
+                    <input
+                      id="pb-widget-height"
+                      type="number"
+                      min={260}
+                      max={1400}
+                      step={20}
+                      value={draft.widgetInitialHeight}
+                      onChange={(e) =>
+                        updateField('widgetInitialHeight', clampWidgetHeight(e.target.value))
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="pb-widget-lang"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      {en ? 'Language' : 'Bahasa Alat & Artikel'}
+                    </label>
+                    <input
+                      id="pb-widget-lang"
+                      type="text"
+                      value={draft.widgetLanguage}
+                      onChange={(e) => updateField('widgetLanguage', e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    {en ? 'Widget Output Components:' : 'Komponen Output di Dalam Widget:'}
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.widgetOutputKpi}
+                        onChange={(e) => updateField('widgetOutputKpi', e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>Kartu KPI Utama (Real-Time)</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.widgetOutputChartBar}
+                        onChange={(e) => updateField('widgetOutputChartBar', e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>Bar Visual Rasio / Komposisi</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.widgetOutputTable}
+                        onChange={(e) => updateField('widgetOutputTable', e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>Tabel Rincian / Simulasi Responsif</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.widgetOutputCopyBtn}
+                        onChange={(e) => updateField('widgetOutputCopyBtn', e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>Tombol Salin Hasil (1 Klik)</span>
+                    </label>
+                    <label className="sm:col-span-2 flex items-center gap-2 cursor-pointer select-none font-medium text-emerald-800 dark:text-emerald-300">
+                      <input
+                        type="checkbox"
+                        checked={draft.widgetOutputXlsxExport}
+                        onChange={(e) => updateField('widgetOutputXlsxExport', e.target.checked)}
+                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>
+                        Tombol Download Template Excel (.xlsx) OOXML dengan Rumus Aktif
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              {/* Slider Variabel Formula & Simulasi Perubahan (What-If) */}
+              <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/45 dark:bg-emerald-950/20 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-display font-bold text-slate-900 dark:text-slate-100 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.widgetEnableVariableSliders}
+                      onChange={(e) =>
+                        updateField('widgetEnableVariableSliders', e.target.checked)
+                      }
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <SlidersHorizontal className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {en
+                        ? 'Interactive Formula Variable Sliders & What-If Impact Analysis'
+                        : 'Panel Slider Variabel Formula & Arti Perubahan Hasil (What-If)'}
+                    </span>
+                  </label>
+                  {draft.widgetEnableVariableSliders && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateField(
+                          'widgetSliderVariablesSpec',
+                          deriveSliderVariablesHint(draft.widgetInputsSpec)
+                        )
+                      }
+                      className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/60"
+                    >
+                      {en ? 'Sync from Input Fields' : 'Ambil Variabel dari Daftar Input'}
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {en
+                    ? 'Instructs AI to build synchronized range sliders for key formula variables plus real-time interpretation of what each change means for the final result.'
+                    : 'Memerintahkan AI membuat slider rentang interaktif untuk variabel utama formula agar pembaca bisa menguji berbagai sudut pandang sekaligus memahami arti setiap perubahan terhadap hasil akhir.'}
+                </p>
+
+                {draft.widgetEnableVariableSliders && (
+                  <div className="space-y-3 pt-1">
+                    <div>
+                      <label
+                        htmlFor="pb-widget-slider-vars"
+                        className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                      >
+                        {en
+                          ? 'Formula Variables Controlled by Sliders (min–max–step)'
+                          : 'Variabel Formula yang Dijadikan Slider Interaktif'}
+                      </label>
+                      <input
+                        id="pb-widget-slider-vars"
+                        type="text"
+                        value={draft.widgetSliderVariablesSpec}
+                        onChange={(e) =>
+                          updateField('widgetSliderVariablesSpec', e.target.value)
+                        }
+                        placeholder={
+                          en
+                            ? 'e.g. Down Payment %, Interest Rate APR %, Loan Term, Extra Payment'
+                            : 'Misal: Uang Muka %, Suku Bunga %, Tenor (Tahun), Margin Target %'
+                        }
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+
+                    <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.widgetSliderImpactNarration}
+                          onChange={(e) =>
+                            updateField('widgetSliderImpactNarration', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span>
+                          <strong>Kotak Arti Perubahan (Live Impact Insight):</strong> Jelaskan
+                          secara otomatis apa makna pergeseran slider terhadap hasil (selisih
+                          nominal/%, pergeseran BEP, dan ambang batas aman/risiko).
+                        </span>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.widgetSliderScenarioPresets}
+                          onChange={(e) =>
+                            updateField('widgetSliderScenarioPresets', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span>
+                          <strong>Tombol Sudut Pandang Skenario:</strong> Tambahkan 3 tombol cepat (
+                          <em>Konservatif</em>, <em>Moderat</em>, <em>Optimistis</em>) yang
+                          menggeser slider ke berbagai perspektif kemungkinan.
+                        </span>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.widgetSliderSensitivityMatrix}
+                          onChange={(e) =>
+                            updateField('widgetSliderSensitivityMatrix', e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span>
+                          <strong>Matriks Sensitivitas Mini:</strong> Tampilkan tabel perbandingan
+                          dampak jika variabel kunci naik/turun bertahap (-20%, -10%, Basis, +10%,
+                          +20%).
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Guardrails Opsi 1 (Sandbox, Zero CDN, Pure XLSX, SEO/TOC/AdSense) */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-display font-bold text-slate-800 dark:text-slate-100">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {en
+                      ? 'Option 1 Architecture, SEO & AdSense Guardrails'
+                      : 'Aturan Pengaman Opsi 1 (Sandbox, SEO, TOC & AdSense)'}
+                  </span>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={draft.widgetRuleSandboxTheme}
+                    onChange={(e) => updateField('widgetRuleSandboxTheme', e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Isolasi Sandbox &amp; Sinkron Tema:</strong> Gunakan CSS variables host (
+                    <code>--ml-bg</code>, <code>--ml-surface</code>, <code>--ml-accent</code>)
+                    tanpa akses cookie/DOM induk.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={draft.widgetRuleNoExternalCdn}
+                    onChange={(e) => updateField('widgetRuleNoExternalCdn', e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Zero CDN Eksternal:</strong> Vanilla HTML/CSS/JS murni agar Core Web
+                    Vitals (LCP/INP) tetap cepat.
+                  </span>
+                </label>
+
+                {draft.widgetOutputXlsxExport && (
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.widgetRulePureOoxmlXlsx}
+                      onChange={(e) => updateField('widgetRulePureOoxmlXlsx', e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>
+                      <strong>OOXML `.xlsx` Asli (Rumus Excel Aktif):</strong> Bangun ZIP+XML native
+                      dengan tag rumus <code>&lt;f&gt;</code> agar bebas warning file korup di Excel.
+                    </span>
+                  </label>
+                )}
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={draft.widgetIncludeSeoArticle}
+                    onChange={(e) => updateField('widgetIncludeSeoArticle', e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Paket Artikel SEO Lengkap (500–800+ Kata):</strong> Sertakan pengantar,
+                    cara pakai, rumus manual, tabel referensi Markdown, dan FAQ di luar blok widget.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={draft.widgetIncludeVisitorNeeds}
+                    onChange={(e) => updateField('widgetIncludeVisitorNeeds', e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Paragraf Profil &amp; Kebutuhan Visitor:</strong> Sertakan bagian
+                    khusus{' '}
+                    <em>
+                      &ldquo;Siapa sajakah visitor yang membutuhkan informasi, artikel, keterangan,
+                      strategi, rumus, atau alat/tools ini?&rdquo;
+                    </em>{' '}
+                    di luar blok widget.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={draft.widgetRuleSeoAdsenseGuard}
+                    onChange={(e) => updateField('widgetRuleSeoAdsenseGuard', e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    <strong>Perlindungan Meta, TOC &amp; AdSense:</strong> Tanpa H1 di isi artikel,
+                    teks narasi di luar <code>:::widget</code> agar TOC, JSON-LD, dan iklan
+                    Mid-Article tetap rapi.
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            {/* Right Column: Live Preview Prompt Widget Tools */}
+            <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-20">
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-display font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {en
+                        ? 'Live Preview — Widget Tools Prompt'
+                        : 'Live Preview — Prompt Widget Tools'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyPrompt('widget')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
+                  >
+                    {copiedStage === 'widget' ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {copiedStage === 'widget'
+                        ? en
+                          ? 'Copied!'
+                          : 'Tersalin!'
+                        : en
+                        ? 'Copy Prompt'
+                        : 'Salin Prompt'}
+                    </span>
+                  </button>
+                </div>
+
+                <pre className="whitespace-pre-wrap break-words text-xs font-mono leading-relaxed p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 max-h-[520px] overflow-y-auto">
+                  {widgetToolsPrompt}
+                </pre>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {draft.widgetTargetMode === 'markdown-block'
+                    ? en
+                      ? 'Paste this prompt into an AI chat, then paste the returned Markdown article (including :::widget{...}) into the Note Editor or IMPORT.'
+                      : 'Tempel prompt ini ke AI, lalu salin artikel Markdown hasilnya (beserta blok :::widget{...}) ke Editor Catatan atau menu IMPORT.'
+                    : en
+                    ? 'Copy and paste this prompt directly into AI Studio to add a new ready-to-click Widget Tool button into the Note Editor.'
+                    : 'Salin prompt ini langsung ke AI Studio untuk membuatkan tombol preset Widget Tool baru di Editor Artikel sehingga bisa disisipkan 1 klik.'}
+                </p>
               </div>
             </div>
           </div>

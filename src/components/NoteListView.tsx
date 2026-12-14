@@ -10,6 +10,7 @@ import {
   resolveSitePathPrefix,
   resolveTagHubDescription,
 } from '../lib/seo';
+import { useResolvedAutoHeroHeadline } from '../lib/heroAutoHeadline';
 import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { DevLogConfig, Note } from '../types/note';
 import { HeroSection } from './HeroSection';
@@ -81,6 +82,11 @@ export function NoteListView({
   });
 
   const en = isEnglishLang(config.site.language);
+  const { activeHeadline: autoHeroHeadline } = useResolvedAutoHeroHeadline({
+    enabled: config.site.heroTitleMode === 'auto-article-quote',
+    interval: config.site.heroTitleRotationInterval || '1h',
+    notes,
+  });
   const pageSize = Math.max(2, config.site.notesPerPage || 5);
 
   const filteredNotes = useMemo(() => {
@@ -409,7 +415,10 @@ export function NoteListView({
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
       <HeroSection
-        heroTitle={config.site.heroTitle}
+        heroTitle={autoHeroHeadline?.text || config.site.heroTitle}
+        heroTitleTargetSlug={autoHeroHeadline?.noteSlug}
+        heroTitleTargetNoteTitle={autoHeroHeadline?.noteTitle}
+        baseUrl={config.site.baseUrl}
         description={config.site.description}
         kickerText={resolvedKickerText}
         showKicker={config.site.showHeroKicker !== false}

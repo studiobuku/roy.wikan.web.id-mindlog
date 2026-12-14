@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import type { ContentSegment, LockedBlock, Note, NoteStatus } from '../types/note';
+import type { ContentSegment, LockedBlock, Note, NoteStatus, WidgetBlock } from '../types/note';
 import { normalizeArticleVisibility } from './articleVisibility';
 
 // Konfigurasi marked agar aman dan mendukung GFM (tabel, strikethrough, task list)
@@ -8,8 +8,6 @@ marked.setOptions({
   gfm: true,
   breaks: true,
 });
-
-const LOCKED_BLOCK_REGEX = /:::locked(?:\{([^}]*)\})?\s*\n([\s\S]*?)\n:::/g;
 
 function parseBlockAttributes(attrString: string | undefined): { id: string; hint: string } {
   const result = {
@@ -26,56 +24,163 @@ function parseBlockAttributes(attrString: string | undefined): { id: string; hin
   return result;
 }
 
+function parseWidgetAttributes(attrString: string | undefined): {
+  id: string;
+  title: string;
+  height: number;
+  schemaType: string;
+} {
+  const result = {
+    id: `widget-${Math.random().toString(36).slice(2, 8)}`,
+    title: 'Alat Interaktif',
+    height: 520,
+    schemaType: 'WebApplication',
+  };
+  if (!attrString) return result;
+
+  const idMatch = attrString.match(/id="([^"]*)"/);
+  const titleMatch = attrString.match(/title="([^"]*)"/);
+  const heightMatch = attrString.match(/height="(\d+)"/);
+  const schemaMatch = attrString.match(/schema="([^"]*)"/);
+
+  if (idMatch?.[1]) result.id = idMatch[1].trim();
+  if (titleMatch?.[1]) result.title = titleMatch[1].trim();
+  if (heightMatch?.[1]) {
+    const parsedH = Number(heightMatch[1]);
+    if (Number.isFinite(parsedH)) {
+      result.height = Math.max(220, Math.min(1600, Math.round(parsedH)));
+    }
+  }
+  if (schemaMatch?.[1]) result.schemaType = schemaMatch[1].trim();
+  return result;
+}
+
 /**
- * Memisahkan Markdown menjadi segmen publik (`markdown`) dan segmen terenkripsi (`locked`).
- * Memastikan blok terenkripsi TIDAK PERNAH diproses sebagai HTML biasa atau masuk ke SEO/JSON-LD.
+ * Memisahkan Markdown menjadi segmen publik (`markdown`), terenkripsi (`locked`),
+ * dan widget interaktif terisolasi (`widget`).
+ * Memastikan blok terenkripsi dan widget TIDAK PERNAH masuk ke prose/excerpt/TOC/SEO teks mentah.
  */
 export function splitContentSegments(contentMd: string): ContentSegment[] {
-  const normalized = contentMd.replace(/\r\n/g, '\n');
+  const normalized = String(contentMd || '').replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
   const segments: ContentSegment[] = [];
-  let lastIndex = 0;
 
-  LOCKED_BLOCK_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null;
+  let mdLines: string[] = [];
+  let activeFenceChar: '`' | '~' | null = null;
+  let activeFenceLen = 0;
 
-  while ((match = LOCKED_BLOCK_REGEX.exec(normalized)) !== null) {
-    const start = match.index;
-    if (start > lastIndex) {
-      const mdPart = normalized.slice(lastIndex, start).trim();
-      if (mdPart) {
-        segments.push({ type: 'markdown', content: mdPart });
+  let activeBlockType: 'locked' | 'widget' | null = null;
+  let activeBlockAttrs = '';
+  let activeBlockRawLines: string[] = [];
+  let activeBlockPayloadLines: string[] = [];
+
+  const flushMarkdown = () => {
+    const mdPart = mdLines.join('\n').trim();
+    if (mdPart) {
+      segments.push({ type: 'markdown', content: mdPart });
+    }
+    mdLines = [];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (activeBlockType) {
+      activeBlockRawLines.push(line);
+      if (/^:::\s*$/.test(trimmed)) {
+        const payload = activeBlockPayloadLines.join('\n').trim();
+        const rawBlock = activeBlockRawLines.join('\n');
+        if (activeBlockType === 'locked') {
+          const attrs = parseBlockAttributes(activeBlockAttrs);
+          const block: LockedBlock = {
+            id: attrs.id,
+            hint: attrs.hint,
+            payload,
+            rawBlock,
+          };
+          segments.push({
+            type: 'locked',
+            content: payload,
+            lockedBlock: block,
+          });
+        } else {
+          const attrs = parseWidgetAttributes(activeBlockAttrs);
+          const block: WidgetBlock = {
+            id: attrs.id,
+            title: attrs.title,
+            height: attrs.height,
+            schemaType: attrs.schemaType,
+            payload,
+            rawBlock,
+          };
+          segments.push({
+            type: 'widget',
+            content: payload,
+            widgetBlock: block,
+          });
+        }
+        activeBlockType = null;
+        activeBlockAttrs = '';
+        activeBlockRawLines = [];
+        activeBlockPayloadLines = [];
+      } else {
+        activeBlockPayloadLines.push(line);
+      }
+      continue;
+    }
+
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const fChar = marker[0] as '`' | '~';
+      if (!activeFenceChar) {
+        activeFenceChar = fChar;
+        activeFenceLen = marker.length;
+      } else if (activeFenceChar === fChar && marker.length >= activeFenceLen && trimmed === marker) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+      }
+      mdLines.push(line);
+      continue;
+    }
+
+    if (!activeFenceChar) {
+      const openerMatch = trimmed.match(/^:::(locked|widget)(?:\{([^}]*)\})?\s*$/);
+      if (openerMatch) {
+        flushMarkdown();
+        activeBlockType = openerMatch[1] as 'locked' | 'widget';
+        activeBlockAttrs = openerMatch[2] || '';
+        activeBlockRawLines = [line];
+        activeBlockPayloadLines = [];
+        continue;
       }
     }
 
-    const attrs = parseBlockAttributes(match[1]);
-    const payload = match[2].trim();
-    const block: LockedBlock = {
-      id: attrs.id,
-      hint: attrs.hint,
-      payload,
-      rawBlock: match[0],
-    };
-    segments.push({
-      type: 'locked',
-      content: payload,
-      lockedBlock: block,
-    });
-
-    lastIndex = LOCKED_BLOCK_REGEX.lastIndex;
+    mdLines.push(line);
   }
 
-  if (lastIndex < normalized.length) {
-    const tail = normalized.slice(lastIndex).trim();
-    if (tail) {
-      segments.push({ type: 'markdown', content: tail });
-    }
+  // Fallback jika ada blok pembuka tanpa penutup ::: agar konten tidak hilang saat mengetik di editor
+  if (activeBlockType) {
+    mdLines.push(...activeBlockRawLines);
   }
+  flushMarkdown();
 
   return segments;
 }
 
 export function countLockedBlocks(contentMd: string): number {
   return splitContentSegments(contentMd).filter((s) => s.type === 'locked').length;
+}
+
+export function extractWidgetBlocks(contentMd: string): WidgetBlock[] {
+  return splitContentSegments(contentMd)
+    .filter((s): s is ContentSegment & { widgetBlock: WidgetBlock } => s.type === 'widget' && Boolean(s.widgetBlock))
+    .map((s) => s.widgetBlock);
+}
+
+export function countWidgetBlocks(contentMd: string): number {
+  return extractWidgetBlocks(contentMd).length;
 }
 
 export function buildLockedBlockMarkup(
@@ -87,6 +192,32 @@ export function buildLockedBlockMarkup(
   const safeHint = hint.replace(/"/g, "'").trim() || (en ? 'Encrypted Section' : 'Bagian Terenkripsi');
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '') || `sec-${Date.now().toString(36)}`;
   return `:::locked{id="${safeHint ? safeId : 'sec'}" hint="${safeHint}" v="1"}\n${encryptedPayload}\n:::`;
+}
+
+export function buildWidgetBlockMarkup(options: {
+  id?: string;
+  title: string;
+  height?: number;
+  schemaType?: string;
+  htmlCode: string;
+  en?: boolean;
+}): string {
+  const safeTitle =
+    options.title.replace(/["\r\n]/g, "'").trim() ||
+    (options.en ? 'Interactive Tool' : 'Alat Interaktif');
+  const safeId =
+    (options.id || '').replace(/[^a-zA-Z0-9_-]/g, '') || `tool-${Date.now().toString(36)}`;
+  const safeHeight = Math.max(
+    220,
+    Math.min(1600, Math.round(Number(options.height) || 520))
+  );
+  const safeSchema =
+    (options.schemaType || 'WebApplication').replace(/[^a-zA-Z0-9_-]/g, '') || 'WebApplication';
+  const cleanCode = String(options.htmlCode || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^:::\s*$/gm, ':: :')
+    .trim();
+  return `:::widget{id="${safeId}" title="${safeTitle}" height="${safeHeight}" schema="${safeSchema}"}\n${cleanCode}\n:::`;
 }
 
 /**
@@ -185,7 +316,7 @@ function processBodyHeadingsH1(
     const trimmed = line.trim();
 
     if (!activeFenceChar) {
-      if (!inLockedBlock && /^:::locked(?:\{[^}]*\})?\s*$/.test(trimmed)) {
+      if (!inLockedBlock && /^:::(?:locked|widget)(?:\{[^}]*\})?\s*$/.test(trimmed)) {
         inLockedBlock = true;
         seenBodyContent = true;
         out.push(line);

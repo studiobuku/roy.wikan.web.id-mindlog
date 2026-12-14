@@ -1262,6 +1262,21 @@ function sanitizeSiteConfigPayload(raw, existing = {}) {
   if ('title' in srcSite) site.title = str(srcSite.title, 160);
   if ('logoText' in srcSite) site.logoText = str(srcSite.logoText, 120);
   if ('heroTitle' in srcSite) site.heroTitle = str(srcSite.heroTitle, 220);
+  if ('heroTitleMode' in srcSite) {
+    site.heroTitleMode =
+      srcSite.heroTitleMode === 'auto-article-quote' ? 'auto-article-quote' : 'manual';
+  }
+  if ('heroTitleRotationInterval' in srcSite) {
+    const rawInt = String(srcSite.heroTitleRotationInterval || '').trim();
+    site.heroTitleRotationInterval =
+      rawInt === '30s' ||
+      rawInt === '5m' ||
+      rawInt === '1h' ||
+      rawInt === '24h' ||
+      rawInt === 'per-visit'
+        ? rawInt
+        : '1h';
+  }
   if ('description' in srcSite) site.description = str(srcSite.description, 500);
   if ('author' in srcSite) site.author = str(srcSite.author, 120);
   if ('baseUrl' in srcSite) site.baseUrl = str(srcSite.baseUrl, 300).trim().replace(/\/+$/, '');
@@ -1469,7 +1484,7 @@ function sanitizeSiteConfigPayload(raw, existing = {}) {
 
 function stripLockedForSeoWorker(md) {
   return String(md || '').replace(
-    /^:::locked[^\n]*\n[\s\S]*?^:::\s*$/gm,
+    /^:::(?:locked|widget)[^\n]*\n[\s\S]*?^:::\s*$/gm,
     ''
   );
 }
