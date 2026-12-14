@@ -24,6 +24,30 @@ export function resolveTagHubDescription(
   return '';
 }
 
+export function isTagForcedForArchive(
+  tagArchiveForceShow: string[] | undefined,
+  tag: string
+): boolean {
+  if (!Array.isArray(tagArchiveForceShow) || !tag) return false;
+  const cleanTarget = tag.trim().replace(/^#+/, '').toLowerCase();
+  if (!cleanTarget) return false;
+  return tagArchiveForceShow.some(
+    (entry) => String(entry || '').trim().replace(/^#+/, '').toLowerCase() === cleanTarget
+  );
+}
+
+export function isTagEligibleForArchive(
+  tag: string,
+  count: number,
+  tagDescriptions?: Record<string, string>,
+  tagArchiveForceShow?: string[]
+): boolean {
+  if (count <= 0) return false;
+  const hasDesc = Boolean(resolveTagHubDescription(tagDescriptions, tag));
+  const isForced = isTagForcedForArchive(tagArchiveForceShow, tag);
+  return (count >= TAG_INDEX_MIN_NOTES && hasDesc) || isForced;
+}
+
 function setMetaTag(selector: string, attrName: 'name' | 'property', attrValue: string, content: string) {
   let el = document.querySelector<HTMLMetaElement>(selector);
   if (!el) {
@@ -210,19 +234,25 @@ function clampSeoDescription(text: string, maxLen = 158): string {
 }
 
 function collectTagStats(publishedNotes: Note[]): Array<{ tag: string; count: number }> {
-  const counts = new Map<string, number>();
+  const counts = new Map<string, { tag: string; count: number }>();
   for (const n of publishedNotes) {
     const seen = new Set<string>();
     for (const raw of n.tags || []) {
-      const clean = raw.trim();
-      if (!clean || seen.has(clean)) continue;
-      seen.add(clean);
-      counts.set(clean, (counts.get(clean) || 0) + 1);
+      const display = raw.trim().replace(/^#+/, '');
+      const key = display.toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { tag: display, count: 1 });
+      }
     }
   }
-  return Array.from(counts.entries())
-    .map(([tag, count]) => ({ tag, count }))
-    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  return Array.from(counts.values()).sort(
+    (a, b) => b.count - a.count || a.tag.localeCompare(b.tag)
+  );
 }
 
 /**
@@ -251,6 +281,14 @@ export function applyAutoSeo(
     options.view === 'home' || !options.view ? (options.selectedTag || '').trim() : '';
   const publishedNotes = (options.notes || []).filter((n) => n.status === 'published');
   const tagStats = collectTagStats(publishedNotes);
+  const eligibleArchiveTags = tagStats.filter((item) =>
+    isTagEligibleForArchive(
+      item.tag,
+      item.count,
+      config.site.tagDescriptions,
+      config.site.tagArchiveForceShow
+    )
+  );
   const d1WorkerUrl = config.storageMode === 'd1' ? config.d1.workerUrl : '';
   const frontpageCopy = buildFrontpageSocialCopy(config.site, publishedNotes);
   const articleCopy = note ? buildArticleSocialCopy(note, config.site) : null;
@@ -315,8 +353,8 @@ export function applyAutoSeo(
     schemaType = 'WebPage';
     currentBreadcrumbName = 'Sitemap & JSON-LD';
   } else if (options.view === 'tags') {
-    const totalTags = tagStats.length;
-    const topTagList = tagStats
+    const totalTags = eligibleArchiveTags.length;
+    const topTagList = eligibleArchiveTags
       .slice(0, 4)
       .map((item) => `#${item.tag}`)
       .join(', ');
@@ -334,11 +372,11 @@ export function applyAutoSeo(
         ? clampSeoDescription(
             en
               ? `Browse ${publishedNotes.length} curated notes across ${totalTags} topics on ${siteTitle}, including ${topTagList}. Structured tag index for fast topic discovery.`
-              : `Jelajahi ${publishedNotes.length} catatan dalam ${totalTags} topik di ${siteTitle}, termasuk ${topTagList}. Direktori tag terstruktur untuk navigasi cepat.`
+              : `Jelajahi ${publishedNotes.length} catatan dalam ${totalTags} topik terkurasi di ${siteTitle}, termasuk ${topTagList}. Direktori tag terstruktur untuk navigasi cepat.`
           )
         : en
-        ? `Browse all ${siteTitle} technical notes and developer guides organized cleanly by topic and tags for structured discovery.`
-        : `Jelajahi seluruh catatan teknis dan panduan developer di ${siteTitle} yang dikelompokkan rapi berdasarkan topik dan tag.`;
+        ? `Browse curated topic hubs on ${siteTitle} once topics reach at least ${TAG_INDEX_MIN_NOTES} published articles with an editorial intro.`
+        : `Jelajahi direktori topik terkurasi di ${siteTitle} yang telah memenuhi minimal ${TAG_INDEX_MIN_NOTES} artikel dan deskripsi pengantar.`;
     ogDescription = description;
     robotsContent = 'noindex, follow';
     canonicalUrl = buildPagePublicUrl(baseUrl, 'tags');
@@ -851,7 +889,7 @@ export function applyAutoSeo(
 
     const extraGraphNodes: Record<string, unknown>[] = [];
     if (options.view === 'tags') {
-      const indexableTags = tagStats.filter((item) => item.count >= TAG_INDEX_MIN_NOTES);
+      const indexableTags = eligibleArchiveTags;
       if (indexableTags.length > 0) {
         pageEntity.keywords = indexableTags
           .slice(0, 12)

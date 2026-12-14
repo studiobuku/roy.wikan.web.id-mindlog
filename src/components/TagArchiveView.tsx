@@ -1,13 +1,23 @@
 import { ArrowUp, ArrowUpRight, ChevronDown, ChevronUp, Hash, Lock, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isEnglishLang } from '../lib/i18n';
-import { buildNoteHref, buildTagHref, isPlainSpaClick, resolveSitePathPrefix } from '../lib/seo';
+import {
+  TAG_INDEX_MIN_NOTES,
+  buildNoteHref,
+  buildTagHref,
+  isPlainSpaClick,
+  isTagEligibleForArchive,
+  resolveSitePathPrefix,
+  resolveTagHubDescription,
+} from '../lib/seo';
 import type { Note, SiteLanguage } from '../types/note';
 
 interface TagArchiveViewProps {
   notes: Note[];
   language?: SiteLanguage;
   baseUrl?: string;
+  tagDescriptions?: Record<string, string>;
+  tagArchiveForceShow?: string[];
   onOpenNote: (slug: string) => void;
   onFilterByTag: (tag: string) => void;
 }
@@ -16,6 +26,7 @@ interface TagGroupEntry {
   tag: string;
   anchorId: string;
   initial: string;
+  description: string;
   items: Note[];
 }
 
@@ -49,6 +60,8 @@ export function TagArchiveView({
   notes,
   language = 'id-ID',
   baseUrl,
+  tagDescriptions,
+  tagArchiveForceShow,
   onOpenNote,
   onFilterByTag,
 }: TagArchiveViewProps) {
@@ -70,44 +83,60 @@ export function TagArchiveView({
   }, []);
 
   const allGroups = useMemo<TagGroupEntry[]>(() => {
-    const map = new Map<string, Note[]>();
+    const map = new Map<string, { displayTag: string; items: Note[] }>();
     for (const note of notes) {
-      const tags = note.tags.length > 0 ? note.tags : [en ? 'untagged' : 'tanpa-tag'];
       const seenInNote = new Set<string>();
-      for (const rawTag of tags) {
-        const cleanTag = rawTag.trim();
-        if (!cleanTag || seenInNote.has(cleanTag)) continue;
-        seenInNote.add(cleanTag);
-        const list = map.get(cleanTag) || [];
-        list.push(note);
-        map.set(cleanTag, list);
+      for (const rawTag of note.tags || []) {
+        const displayTag = rawTag.trim().replace(/^#+/, '');
+        const key = displayTag.toLowerCase();
+        if (!key || seenInNote.has(key)) continue;
+        seenInNote.add(key);
+        const existing = map.get(key);
+        if (existing) {
+          existing.items.push(note);
+        } else {
+          map.set(key, { displayTag, items: [note] });
+        }
       }
     }
 
     const usedIds = new Set<string>();
-    const entries = Array.from(map.entries()).map(([tag, items]) => {
+    const entries: TagGroupEntry[] = [];
+
+    for (const { displayTag, items } of map.values()) {
+      if (
+        !isTagEligibleForArchive(
+          displayTag,
+          items.length,
+          tagDescriptions,
+          tagArchiveForceShow
+        )
+      ) {
+        continue;
+      }
       const sortedNotes = [...items].sort((a, b) =>
         (b.updatedAt || '').localeCompare(a.updatedAt || '')
       );
-      const baseSlug = `tag-${toTagSlug(tag)}`;
+      const baseSlug = `tag-${toTagSlug(displayTag)}`;
       let anchorId = baseSlug;
       let suffix = 2;
       while (usedIds.has(anchorId)) {
         anchorId = `${baseSlug}-${suffix++}`;
       }
       usedIds.add(anchorId);
-      return {
-        tag,
+      entries.push({
+        tag: displayTag,
         anchorId,
-        initial: getTagInitial(tag),
+        initial: getTagInitial(displayTag),
+        description: resolveTagHubDescription(tagDescriptions, displayTag),
         items: sortedNotes,
-      };
-    });
+      });
+    }
 
     return entries.sort(
       (a, b) => b.items.length - a.items.length || a.tag.localeCompare(b.tag)
     );
-  }, [notes, en]);
+  }, [notes, tagDescriptions, tagArchiveForceShow]);
 
   const topTopics = useMemo(() => allGroups.slice(0, 12), [allGroups]);
 
@@ -118,7 +147,9 @@ export function TagArchiveView({
       ? allGroups
       : allGroups
           .map((group) => {
-            const tagMatches = group.tag.toLowerCase().includes(q);
+            const tagMatches =
+              group.tag.toLowerCase().includes(q) ||
+              group.description.toLowerCase().includes(q);
             const matchingNotes = group.items.filter(
               (n) =>
                 n.title.toLowerCase().includes(q) ||
@@ -342,9 +373,18 @@ export function TagArchiveView({
       )}
 
       {allGroups.length === 0 ? (
-        <p className="text-sm text-slate-500 dark:text-slate-400">
-          {en ? 'No published notes yet.' : 'Belum ada catatan yang dipublikasikan.'}
-        </p>
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-8 text-center">
+          <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+            {en
+              ? `No curated topics are displayed here yet.`
+              : `Belum ada hub topik terkurasi yang ditampilkan di halaman ini.`}
+          </p>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
+            {en
+              ? `Topics appear in this directory automatically once they have at least ${TAG_INDEX_MIN_NOTES} published articles and a topic hub description (or are enabled via override).`
+              : `Topik otomatis tampil di direktori ini setelah memiliki minimal ${TAG_INDEX_MIN_NOTES} artikel terbit dan deskripsi pengantar tag (atau diaktifkan melalui override paksa).`}
+          </p>
+        </div>
       ) : displayedGroups.length === 0 ? (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-10 text-center">
           <p className="text-base font-display font-semibold text-slate-900 dark:text-slate-100">
@@ -366,7 +406,7 @@ export function TagArchiveView({
       ) : (
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {displayedGroups.map(({ tag, anchorId, items }) => {
+            {displayedGroups.map(({ tag, anchorId, description, items }) => {
               const isExpanded = hasActiveSearch || expandedTags.has(tag);
               const visibleItems = isExpanded ? items : items.slice(0, NOTES_PER_CARD);
               const hiddenCount = Math.max(0, items.length - NOTES_PER_CARD);
@@ -404,6 +444,12 @@ export function TagArchiveView({
                           : `${items.length} catatan`}
                       </span>
                     </div>
+
+                    {description && (
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-2 mb-3">
+                        {description}
+                      </p>
+                    )}
 
                     <ul className="space-y-2.5">
                       {visibleItems.map((note) => (

@@ -48,6 +48,7 @@ import {
   exportD1BootstrapConfigJsContent,
   formatFooterCopyright,
   normalizeCommentsConfig,
+  normalizeTagArchiveForceShowList,
   saveRuntimeConfigOverride,
   syncWorkspaceConfigJs,
 } from '../lib/config';
@@ -86,7 +87,13 @@ import {
   HERO_HEADLINE_MAX_CHARS,
   useResolvedAutoHeroHeadline,
 } from '../lib/heroAutoHeadline';
-import { TAG_INDEX_MIN_NOTES, resolveAbsoluteImageUrl } from '../lib/seo';
+import {
+  TAG_INDEX_MIN_NOTES,
+  isTagEligibleForArchive,
+  isTagForcedForArchive,
+  resolveAbsoluteImageUrl,
+  resolveTagHubDescription,
+} from '../lib/seo';
 import {
   computePublishedArticleAggregates,
   getDaysInMonth,
@@ -1913,22 +1920,39 @@ export function AdminDashboard({
       }
     }
     const savedDescs = cfgDraft.site.tagDescriptions || {};
+    const savedForceShow = normalizeTagArchiveForceShowList(cfgDraft.site.tagArchiveForceShow);
     const savedVisRules = normalizeTagVisibilityRulesMap(cfgDraft.site.tagVisibilityRules);
     const allTagEntries = Array.from(tagCountMap.entries());
     const belowMinCount = allTagEntries.filter(([, count]) => count < TAG_INDEX_MIN_NOTES).length;
+
     const hubRows = allTagEntries
-      .filter(([, count]) => count >= TAG_INDEX_MIN_NOTES)
-      .map(([tag, count]) => ({
-        tag,
-        count,
-        hasDesc: Boolean(String(savedDescs[tag] || '').trim()),
-        hasVisRule: hasCustomVisibilityOverride(savedVisRules[tag]),
-      }))
+      .filter(([tag, count]) => count >= TAG_INDEX_MIN_NOTES || isTagForcedForArchive(savedForceShow, tag))
+      .map(([tag, count]) => {
+        const hasDesc = Boolean(resolveTagHubDescription(savedDescs, tag));
+        const isForced = isTagForcedForArchive(savedForceShow, tag);
+        return {
+          tag,
+          count,
+          hasDesc,
+          isForced,
+          visibleOnTagsPage: isTagEligibleForArchive(tag, count, savedDescs, savedForceShow),
+          hasVisRule: hasCustomVisibilityOverride(savedVisRules[tag]),
+        };
+      })
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 
     const belowMinTags = allTagEntries
       .filter(([tag, count]) => count < TAG_INDEX_MIN_NOTES && !savedVisRules[tag])
       .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+
+    const otherHiddenTags = allTagEntries
+      .filter(([tag, count]) => count < TAG_INDEX_MIN_NOTES && !isTagForcedForArchive(savedForceShow, tag))
+      .map(([tag, count]) => ({
+        tag,
+        count,
+        hasDesc: Boolean(resolveTagHubDescription(savedDescs, tag)),
+      }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 
     const visibilityRuleTagKeys = Array.from(
@@ -1968,12 +1992,39 @@ export function AdminDashboard({
       handleLiveSiteAppearance({ tagVisibilityRules: nextRules }, { immediateRemote: true });
     };
 
+    const toggleTagArchiveForceShow = (tagKey: string, nextForced: boolean) => {
+      const cleanKey = tagKey.trim().replace(/^#+/, '').toLowerCase();
+      if (!cleanKey) return;
+      const current = normalizeTagArchiveForceShowList(cfgDraft.site.tagArchiveForceShow);
+      const nextList = nextForced
+        ? Array.from(new Set([...current, cleanKey]))
+        : current.filter((item) => item !== cleanKey);
+      handleLiveSiteAppearance(
+        { tagArchiveForceShow: nextList },
+        { immediateRemote: true }
+      );
+      setStatusMessage(
+        nextForced
+          ? en
+            ? `Force-show override enabled: #${cleanKey} will appear on /tags.`
+            : `Override paksa aktif: #${cleanKey} akan ditampilkan di halaman /tags.`
+          : en
+          ? `Force-show override disabled for #${cleanKey}.`
+          : `Override paksa dinonaktifkan untuk #${cleanKey}.`
+      );
+    };
+
     const activeHubTag =
-      selectedHubTag && hubRows.some((r) => r.tag === selectedHubTag)
+      selectedHubTag && tagCountMap.has(selectedHubTag)
         ? selectedHubTag
-        : hubRows[0]?.tag || '';
+        : hubRows[0]?.tag || allTagEntries[0]?.[0] || '';
     const activeHubCount = activeHubTag ? tagCountMap.get(activeHubTag) || 0 : 0;
     const activeHubDesc = activeHubTag ? String(savedDescs[activeHubTag] || '') : '';
+    const activeHubHasDesc = Boolean(resolveTagHubDescription(savedDescs, activeHubTag));
+    const activeHubForced = activeHubTag ? isTagForcedForArchive(savedForceShow, activeHubTag) : false;
+    const activeHubVisibleOnTags = activeHubTag
+      ? isTagEligibleForArchive(activeHubTag, activeHubCount, savedDescs, savedForceShow)
+      : false;
 
     const updateTagHubDesc = (tagKey: string, nextVal: string, immediateRemote = false) => {
       const cleanKey = tagKey.trim().replace(/^#+/, '').toLowerCase();
@@ -2082,33 +2133,44 @@ export function AdminDashboard({
       }
     };
 
+    const visibleOnTagsCount = allTagEntries.filter(([tag, count]) =>
+      isTagEligibleForArchive(tag, count, savedDescs, savedForceShow)
+    ).length;
+
     return (
       <section className="rounded-xl border border-amber-200/90 dark:border-amber-800/60 bg-amber-50/75 dark:bg-amber-950/20 p-5 sm:p-6 space-y-4">
         <div className="pb-3 border-b border-amber-200/70 dark:border-amber-800/40">
-          <div className="flex items-center gap-2">
-            <Hash className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Hash className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
+                {en
+                  ? 'Topic Hubs & Tag Index-Bloat Protection (SEO)'
+                  : 'Hub Topik & Deskripsi Pengantar Tag (SEO)'}
+              </h3>
+            </div>
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-900/80 border border-amber-200 dark:border-amber-800 text-slate-700 dark:text-slate-200 tabular-nums">
               {en
-                ? 'Topic Hubs & Tag Index-Bloat Protection (SEO)'
-                : 'Hub Topik & Deskripsi Pengantar Tag (SEO)'}
-            </h3>
+                ? `${visibleOnTagsCount}/${allTagEntries.length} shown on /tags`
+                : `${visibleOnTagsCount}/${allTagEntries.length} tampil di /tags`}
+            </span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
             {en
-              ? `Tags with fewer than ${TAG_INDEX_MIN_NOTES} published notes automatically emit "noindex, follow" and /tags is excluded from sitemap.xml. Click any topic pill below to automatically copy an AI prompt (3 random sentences from each article) to your clipboard.`
-              : `Tag dengan kurang dari ${TAG_INDEX_MIN_NOTES} catatan terbit otomatis diset "noindex, follow" dan /tags dihapus dari sitemap.xml. Klik tombol tag di bawah (misal #arsitektur) untuk langsung menyalin prompt AI redaksi berisi 3 kalimat acak dari tiap artikel ke clipboard.`}
+              ? `The /tags directory only displays tags with at least ${TAG_INDEX_MIN_NOTES} published articles AND a topic intro description, unless you enable Force-Show Override below. Tags below ${TAG_INDEX_MIN_NOTES} articles emit "noindex, follow". Click any topic pill below to copy an AI editorial prompt (3 random sentences per article).`
+              : `Halaman /tags hanya menampilkan tag yang sudah memiliki minimal ${TAG_INDEX_MIN_NOTES} artikel terbit DAN deskripsi pengantar tag, kecuali diaktifkan Override Paksa di bawah. Tag dengan kurang dari ${TAG_INDEX_MIN_NOTES} catatan diset "noindex, follow". Klik tombol tag untuk menyalin prompt AI redaksi berisi 3 kalimat acak dari tiap artikel.`}
           </p>
         </div>
 
         {hubRows.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {en
-              ? `No tags have reached the minimum of ${TAG_INDEX_MIN_NOTES} published articles yet${
-                  belowMinCount > 0 ? ` (${belowMinCount} tags below minimum are hidden)` : ''
-                }. Eligible tags will appear here automatically once they have at least ${TAG_INDEX_MIN_NOTES} published articles.`
-              : `Belum ada tag yang memenuhi syarat minimal ${TAG_INDEX_MIN_NOTES} artikel terbit${
-                  belowMinCount > 0 ? ` (${belowMinCount} tag di bawah batas minimal disembunyikan)` : ''
-                }. Tag akan otomatis muncul di sini setelah memiliki minimal ${TAG_INDEX_MIN_NOTES} artikel terbit.`}
+              ? `No tags have reached ${TAG_INDEX_MIN_NOTES} published articles or have a force-show override yet${
+                  belowMinCount > 0 ? ` (${belowMinCount} tags below minimum are hidden from /tags)` : ''
+                }. You can still pick a tag below to write an intro or enable Force-Show Override.`
+              : `Belum ada tag yang mencapai minimal ${TAG_INDEX_MIN_NOTES} artikel terbit atau aktif override paksa${
+                  belowMinCount > 0 ? ` (${belowMinCount} tag di bawah batas minimal disembunyikan dari /tags)` : ''
+                }. Anda tetap bisa memilih tag di bawah untuk mengisi deskripsi atau mengaktifkan Override Paksa.`}
           </p>
         ) : (
           <div className="space-y-2">
@@ -2135,9 +2197,23 @@ export function AdminDashboard({
                   >
                     <span>#{row.tag}</span>
                     <span className="tabular-nums text-[11px] opacity-75">({row.count})</span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      index
-                    </span>
+                    {row.visibleOnTagsPage ? (
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                          row.isForced && (!row.hasDesc || row.count < TAG_INDEX_MIN_NOTES)
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        {row.isForced && (!row.hasDesc || row.count < TAG_INDEX_MIN_NOTES)
+                          ? 'override /tags'
+                          : 'tampil /tags'}
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                        {en ? 'needs desc' : 'butuh deskripsi'}
+                      </span>
+                    )}
                     {row.hasVisRule && (
                       <span
                         title={
@@ -2163,8 +2239,8 @@ export function AdminDashboard({
             {belowMinCount > 0 && (
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {en
-                  ? `${belowMinCount} tags with fewer than ${TAG_INDEX_MIN_NOTES} published articles are hidden until they meet the minimum.`
-                  : `${belowMinCount} tag dengan kurang dari ${TAG_INDEX_MIN_NOTES} artikel belum ditampilkan hingga memenuhi syarat minimal.`}
+                  ? `${belowMinCount} tag(s) with fewer than ${TAG_INDEX_MIN_NOTES} published articles are hidden from /tags unless Force-Show Override is enabled.`
+                  : `${belowMinCount} tag dengan kurang dari ${TAG_INDEX_MIN_NOTES} artikel otomatis disembunyikan dari /tags kecuali diaktifkan Override Paksa.`}
               </p>
             )}
 
@@ -2189,40 +2265,74 @@ export function AdminDashboard({
           </div>
         )}
 
-        {hubRows.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={customHubTagInput}
-              onChange={(e) => setCustomHubTagInput(e.target.value)}
-              placeholder={
-                en
-                  ? 'Jump to eligible tag (e.g. parenting-digital)...'
-                  : 'Cari/pilih tag memenuhi syarat (misal: parenting-digital)...'
-              }
-              className="flex-1 min-w-[200px] px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const clean = customHubTagInput.trim().replace(/^#+/, '').toLowerCase();
-                if (!clean) return;
-                const count = tagCountMap.get(clean) || 0;
-                if (count < TAG_INDEX_MIN_NOTES) {
-                  setStatusMessage(
-                    en
-                      ? `Tag #${clean} currently has ${count} published article(s) — needs at least ${TAG_INDEX_MIN_NOTES} articles first.`
-                      : `Tag #${clean} baru memiliki ${count} artikel terbit — butuh minimal ${TAG_INDEX_MIN_NOTES} artikel terlebih dahulu.`
-                  );
-                  return;
+        {allTagEntries.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={customHubTagInput}
+                onChange={(e) => setCustomHubTagInput(e.target.value)}
+                placeholder={
+                  en
+                    ? 'Jump to any tag (e.g. parenting-digital)...'
+                    : 'Cari/pilih tag apa saja (misal: parenting-digital)...'
                 }
-                void buildAndCopyTopicPrompt(clean);
-                setCustomHubTagInput('');
-              }}
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {en ? 'Edit Topic Intro' : 'Atur Pengantar Topik'}
-            </button>
+                className="flex-1 min-w-[160px] px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = customHubTagInput.trim().replace(/^#+/, '').toLowerCase();
+                  if (!clean) return;
+                  if (!tagCountMap.has(clean)) {
+                    setStatusMessage(
+                      en
+                        ? `Tag #${clean} has no published articles yet.`
+                        : `Tag #${clean} belum memiliki artikel terbit.`
+                    );
+                    return;
+                  }
+                  void buildAndCopyTopicPrompt(clean);
+                  setCustomHubTagInput('');
+                }}
+                className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                {en ? 'Edit Tag' : 'Pilih Tag'}
+              </button>
+            </div>
+
+            {otherHiddenTags.length > 0 && (
+              <select
+                aria-label={
+                  en
+                    ? 'Select a tag below 3 articles for description or /tags override'
+                    : 'Pilih tag di bawah 3 artikel untuk isi deskripsi atau override /tags'
+                }
+                value={
+                  activeHubTag && activeHubCount < TAG_INDEX_MIN_NOTES && !activeHubForced
+                    ? activeHubTag
+                    : ''
+                }
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setSelectedHubTag(e.target.value);
+                  }
+                }}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                <option value="">
+                  {en
+                    ? `Select tag < ${TAG_INDEX_MIN_NOTES} articles (${otherHiddenTags.length} hidden)...`
+                    : `Pilih tag < ${TAG_INDEX_MIN_NOTES} artikel (${otherHiddenTags.length} tersembunyi)...`}
+                </option>
+                {otherHiddenTags.map((t) => (
+                  <option key={t.tag} value={t.tag}>
+                    #{t.tag} ({t.count} {en ? 'notes' : 'artikel'}
+                    {t.hasDesc ? (en ? ' · has desc' : ' · ada deskripsi') : ''})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         )}
 
@@ -2237,7 +2347,7 @@ export function AdminDashboard({
                   ? `Topic Hub Intro for #${activeHubTag} (${activeHubCount} notes)`
                   : `Paragraf Pengantar Hub Topik #${activeHubTag} (${activeHubCount} catatan)`}
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {activeHubCount > 0 && (
                   <button
                     type="button"
@@ -2261,6 +2371,62 @@ export function AdminDashboard({
                 </span>
               </div>
             </div>
+
+            {/* Status tampil di /tags & saklar Override Paksa */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 px-3 py-2.5">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  <span>{en ? '/tags Directory Status:' : 'Status Tampil di /tags:'}</span>
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-mono rounded ${
+                      activeHubVisibleOnTags
+                        ? activeHubForced &&
+                          (activeHubCount < TAG_INDEX_MIN_NOTES || !activeHubHasDesc)
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {activeHubVisibleOnTags
+                      ? activeHubForced &&
+                        (activeHubCount < TAG_INDEX_MIN_NOTES || !activeHubHasDesc)
+                        ? en
+                          ? 'Shown (Force Override)'
+                          : 'Tampil (Override Paksa)'
+                        : en
+                        ? 'Shown (3+ articles + intro)'
+                        : 'Tampil (≥3 artikel + deskripsi)'
+                      : activeHubCount < TAG_INDEX_MIN_NOTES && !activeHubHasDesc
+                      ? en
+                        ? `Hidden (${activeHubCount}/${TAG_INDEX_MIN_NOTES} notes, no intro)`
+                        : `Tersembunyi (${activeHubCount}/${TAG_INDEX_MIN_NOTES} artikel & belum ada deskripsi)`
+                      : activeHubCount < TAG_INDEX_MIN_NOTES
+                      ? en
+                        ? `Hidden (${activeHubCount}/${TAG_INDEX_MIN_NOTES} notes)`
+                        : `Tersembunyi (baru ${activeHubCount}/${TAG_INDEX_MIN_NOTES} artikel)`
+                      : en
+                      ? 'Hidden (needs description)'
+                      : 'Tersembunyi (belum ada deskripsi)'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {en
+                    ? 'Force-show lets this tag appear on /tags even before having 3 articles or a description.'
+                    : 'Override paksa menampilkan tag ini di /tags meskipun artikelnya belum 3 atau deskripsinya masih kosong.'}
+                </p>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer select-none shrink-0">
+                <input
+                  type="checkbox"
+                  checked={activeHubForced}
+                  onChange={(e) => toggleTagArchiveForceShow(activeHubTag, e.target.checked)}
+                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                />
+                <span>{en ? 'Force Show on /tags' : 'Tampilkan Paksa di /tags (Override)'}</span>
+              </label>
+            </div>
+
             <textarea
               id="tag-hub-desc-textarea"
               rows={4}

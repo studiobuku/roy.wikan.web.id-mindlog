@@ -186,6 +186,7 @@ const DEFAULT_CONFIG: DevLogConfig = {
     frontpageSeoDescription: '',
     frontpageSocialHook: '',
     tagDescriptions: {},
+    tagArchiveForceShow: [],
     bannerRotator: createDefaultBannerRotatorConfig(false),
     customSnippets: createDefaultCustomSnippetsConfig(),
   },
@@ -239,6 +240,24 @@ export function normalizeTagDescriptionsMap(raw?: unknown): Record<string, strin
     if (!rawStr.trim()) continue;
     out[key] = rawStr;
     if (Object.keys(out).length >= 100) break;
+  }
+  return out;
+}
+
+export function normalizeTagArchiveForceShowList(raw?: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item ?? '')
+      .trim()
+      .replace(/^#+/, '')
+      .toLowerCase()
+      .slice(0, 64);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 200) break;
   }
   return out;
 }
@@ -626,6 +645,11 @@ export function getRuntimeConfig(): DevLogConfig {
           remoteCacheCfg.site?.tagDescriptions ??
           globalCfg.site?.tagDescriptions
       ),
+      tagArchiveForceShow: normalizeTagArchiveForceShowList(
+        overrideCfg.site?.tagArchiveForceShow ??
+          remoteCacheCfg.site?.tagArchiveForceShow ??
+          globalCfg.site?.tagArchiveForceShow
+      ),
       bannerRotator: normalizeBannerRotatorConfig(
         overrideCfg.site?.bannerRotator ??
           remoteCacheCfg.site?.bannerRotator ??
@@ -890,6 +914,14 @@ export function exportConfigJsContent(cfg: DevLogConfig): string {
       ...(cfg.site.tagDescriptions &&
       Object.keys(normalizeTagDescriptionsMap(cfg.site.tagDescriptions)).length > 0
         ? { tagDescriptions: normalizeTagDescriptionsMap(cfg.site.tagDescriptions) }
+        : {}),
+      ...(cfg.site.tagArchiveForceShow &&
+      normalizeTagArchiveForceShowList(cfg.site.tagArchiveForceShow).length > 0
+        ? {
+            tagArchiveForceShow: normalizeTagArchiveForceShowList(
+              cfg.site.tagArchiveForceShow
+            ),
+          }
         : {}),
       bannerRotator: cfg.site.bannerRotator,
       ...(cfg.site.customSnippets &&

@@ -783,6 +783,8 @@ export default function App() {
             notes={publishedNotes}
             language={config.site.language}
             baseUrl={config.site.baseUrl}
+            tagDescriptions={config.site.tagDescriptions}
+            tagArchiveForceShow={config.site.tagArchiveForceShow}
             onOpenNote={(slug) => navigateUrl('note', slug)}
             onFilterByTag={(tag) => navigateUrl('home', null, tag)}
           />

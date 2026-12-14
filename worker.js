@@ -1378,6 +1378,18 @@ function sanitizeSiteConfigPayload(raw, existing = {}) {
     }
     site.tagDescriptions = cleanTagDescs;
   }
+  if ('tagArchiveForceShow' in srcSite && Array.isArray(srcSite.tagArchiveForceShow)) {
+    const seenForced = new Set();
+    const cleanForced = [];
+    for (const rawItem of srcSite.tagArchiveForceShow) {
+      const k = str(rawItem, 80).trim().replace(/^#+/, '').toLowerCase().slice(0, 64);
+      if (!k || seenForced.has(k)) continue;
+      seenForced.add(k);
+      cleanForced.push(k);
+      if (cleanForced.length >= 200) break;
+    }
+    site.tagArchiveForceShow = cleanForced;
+  }
   if ('bannerRotator' in srcSite) {
     const cleanRotator = sanitizeBannerRotatorPayload(srcSite.bannerRotator);
     if (cleanRotator) site.bannerRotator = cleanRotator;
@@ -4269,14 +4281,40 @@ export default {
       for (const n of publishedNotes) {
         const seen = new Set();
         for (const raw of Array.isArray(n.tags) ? n.tags : []) {
-          const clean = String(raw || '').trim();
-          if (!clean || seen.has(clean)) continue;
-          seen.add(clean);
-          tagCountMap.set(clean, (tagCountMap.get(clean) || 0) + 1);
+          const display = String(raw || '').trim().replace(/^#+/, '');
+          const key = display.toLowerCase();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          const existing = tagCountMap.get(key);
+          if (existing) {
+            existing.count += 1;
+          } else {
+            tagCountMap.set(key, { name: display, key, count: 1 });
+          }
         }
       }
-      const tagItems = Array.from(tagCountMap.entries())
-        .map(([name, count]) => ({ name, count }))
+      const tagDescLookup = new Map();
+      if (site && site.tagDescriptions && typeof site.tagDescriptions === 'object') {
+        for (const [k, v] of Object.entries(site.tagDescriptions)) {
+          const cleanK = String(k || '').trim().replace(/^#+/, '').toLowerCase();
+          const cleanV = String(v || '').trim();
+          if (cleanK && cleanV) tagDescLookup.set(cleanK, cleanV);
+        }
+      }
+      const forceShowSet = new Set(
+        Array.isArray(site?.tagArchiveForceShow)
+          ? site.tagArchiveForceShow
+              .map((t) => String(t || '').trim().replace(/^#+/, '').toLowerCase())
+              .filter(Boolean)
+          : []
+      );
+      const tagItems = Array.from(tagCountMap.values())
+        .filter(
+          (item) =>
+            (item.count >= TAG_INDEX_MIN_NOTES && tagDescLookup.has(item.key)) ||
+            forceShowSet.has(item.key)
+        )
+        .map(({ name, count }) => ({ name, count }))
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
       const topTagSample = tagItems
         .slice(0, 4)
@@ -4380,11 +4418,9 @@ export default {
           updatedTime: latestUpdatedIso,
           locale,
           shortLang,
-          ...(cleanPath === '/tags' && tagItems.some((t) => t.count >= TAG_INDEX_MIN_NOTES)
+          ...(cleanPath === '/tags' && tagItems.length > 0
             ? {
-                tagItems: tagItems
-                  .filter((t) => t.count >= TAG_INDEX_MIN_NOTES)
-                  .slice(0, 40),
+                tagItems: tagItems.slice(0, 40),
               }
             : {}),
           ...(shouldIncludePreloadNotes

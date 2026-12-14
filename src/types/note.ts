@@ -375,6 +375,7 @@ export interface DevLogConfig {
     frontpageSeoDescription?: string;
     frontpageSocialHook?: string;
     tagDescriptions?: Record<string, string>;
+    tagArchiveForceShow?: string[];
     bannerRotator: BannerRotatorConfig;
     customSnippets?: CustomSnippetsConfig;
   };
