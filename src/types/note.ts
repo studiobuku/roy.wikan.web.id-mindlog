@@ -125,6 +125,7 @@ export interface ShopeeRotatorConfig {
   autoMarkEmptyTagAsFallbackGlobal: boolean;
   fallbackToAllWhenNoTagMatch: boolean;
   stripTrackingQueryParams: boolean;
+  minPublicWords: number;
   excludedSlugs: string[];
   excludedTags: string[];
   items: ShopeeProductItem[];

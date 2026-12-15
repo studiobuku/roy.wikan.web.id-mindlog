@@ -1302,6 +1302,11 @@ function sanitizeShopeeRotatorPayload(raw) {
     });
   }
 
+  const rawMinWords = Number(raw.minPublicWords);
+  const minPublicWords = Number.isFinite(rawMinWords)
+    ? Math.max(1, Math.min(5000, Math.round(rawMinWords)))
+    : 300;
+
   return {
     enabled: Boolean(raw.enabled),
     affiliateId,
@@ -1316,6 +1321,7 @@ function sanitizeShopeeRotatorPayload(raw) {
     autoMarkEmptyTagAsFallbackGlobal,
     fallbackToAllWhenNoTagMatch: Boolean(raw.fallbackToAllWhenNoTagMatch),
     stripTrackingQueryParams: raw.stripTrackingQueryParams !== false,
+    minPublicWords,
     excludedSlugs,
     excludedTags:
       raw.excludedTags !== undefined

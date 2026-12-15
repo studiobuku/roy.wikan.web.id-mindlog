@@ -12,6 +12,8 @@ import { splitContentSegments } from './markdown';
 
 export const SHOPEE_ROTATOR_POINTER_KEY = 'mindlog_shopee_rotator_ptr_v1';
 export const SHOPEE_MIN_PUBLIC_WORDS = 300;
+export const SHOPEE_MIN_WORDS_LIMIT = 1;
+export const SHOPEE_MAX_WORDS_LIMIT = 5000;
 export const SHOPEE_MATCH_THRESHOLD = 65;
 export const MAX_SHOPEE_ITEMS = 300;
 export const MAX_SHOPEE_EXCLUDED_SLUGS = 300;
@@ -239,10 +241,20 @@ export function createDefaultShopeeRotatorConfig(
     autoMarkEmptyTagAsFallbackGlobal: true,
     fallbackToAllWhenNoTagMatch: false,
     stripTrackingQueryParams: true,
+    minPublicWords: SHOPEE_MIN_PUBLIC_WORDS,
     excludedSlugs: [],
     excludedTags: [...DEFAULT_SHOPEE_EXCLUDED_TAGS],
     items: [],
   };
+}
+
+export function sanitizeShopeeMinPublicWords(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return SHOPEE_MIN_PUBLIC_WORDS;
+  return Math.max(
+    SHOPEE_MIN_WORDS_LIMIT,
+    Math.min(SHOPEE_MAX_WORDS_LIMIT, Math.round(n))
+  );
 }
 
 export function sanitizeShopeeAffiliateId(raw: unknown): string {
@@ -776,6 +788,7 @@ export function normalizeShopeeRotatorConfig(
     autoMarkEmptyTagAsFallbackGlobal: autoMarkEmpty,
     fallbackToAllWhenNoTagMatch: Boolean(raw.fallbackToAllWhenNoTagMatch),
     stripTrackingQueryParams: stripTracking,
+    minPublicWords: sanitizeShopeeMinPublicWords(raw.minPublicWords),
     excludedSlugs: normalizeSlugList(raw.excludedSlugs, MAX_SHOPEE_EXCLUDED_SLUGS),
     excludedTags:
       raw.excludedTags !== undefined
@@ -1094,7 +1107,7 @@ export function isArticleEligibleForShopeeRotator(
     return {
       eligible: false,
       reason: 'excluded-slug',
-      publicWordCount: precomputedWordCount ?? 0,
+      publicWordCount: wordCount,
     };
   }
 
@@ -1103,14 +1116,14 @@ export function isArticleEligibleForShopeeRotator(
     return {
       eligible: false,
       reason: 'article-override-hide',
-      publicWordCount: precomputedWordCount ?? 0,
+      publicWordCount: wordCount,
     };
   }
   if (!vis.affiliate) {
     return {
       eligible: false,
       reason: 'excluded-tag',
-      publicWordCount: precomputedWordCount ?? 0,
+      publicWordCount: wordCount,
     };
   }
 
@@ -1124,12 +1137,12 @@ export function isArticleEligibleForShopeeRotator(
       return {
         eligible: false,
         reason: 'excluded-tag',
-        publicWordCount: precomputedWordCount ?? 0,
+        publicWordCount: wordCount,
       };
     }
   }
 
-  if (wordCount < SHOPEE_MIN_PUBLIC_WORDS) {
+  if (wordCount < rotator.minPublicWords) {
     return {
       eligible: false,
       reason: 'below-min-words',
@@ -1183,12 +1196,14 @@ export interface ScoredShopeeCandidate {
   tagScore: number;
   bodyScore: number;
   matchedCount: number;
+  exactMatchCount: number;
+  fuzzyMatchCount: number;
   matchedKeywords: string[];
 }
 
 export interface ShopeeSelectionDiagnostics {
   selected: ShopeeProductItem | null;
-  mode: 'matched-pool' | 'fallback-global' | 'none';
+  mode: 'matched-pool' | 'fallback-global' | 'fallback-all' | 'none';
   matchedPool: ScoredShopeeCandidate[];
   evaluatedItems: ScoredShopeeCandidate[];
   fallbackCount: number;
@@ -1202,6 +1217,128 @@ function hasArticleToken(wordSet: Set<string>, token: string): boolean {
   if (token.length > 2 && wordSet.has(`${token}s`)) return true;
   if (token.length > 5 && token.endsWith('nya') && wordSet.has(token.slice(0, -3))) return true;
   return false;
+}
+
+export function boundedLevenshtein(a: string, b: string, maxDist: number): number {
+  if (a === b) return 0;
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > maxDist) return maxDist + 1;
+  if (la === 0) return lb;
+  if (lb === 0) return la;
+
+  let s1 = a;
+  let s2 = b;
+  if (la < lb) {
+    s1 = b;
+    s2 = a;
+  }
+  const len1 = s1.length;
+  const len2 = s2.length;
+  const prev = new Array<number>(len2 + 1);
+  const curr = new Array<number>(len2 + 1);
+  for (let j = 0; j <= len2; j++) prev[j] = j;
+
+  for (let i = 1; i <= len1; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    const ch1 = s1.charCodeAt(i - 1);
+    for (let j = 1; j <= len2; j++) {
+      const cost = ch1 === s2.charCodeAt(j - 1) ? 0 : 1;
+      const del = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + cost;
+      const val = del < ins ? (del < sub ? del : sub) : ins < sub ? ins : sub;
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    for (let j = 0; j <= len2; j++) prev[j] = curr[j];
+  }
+  return prev[len2];
+}
+
+export function computeTokenFuzzySimilarity(
+  token: string,
+  bodyWord: string
+): { matched: boolean; similarity: number } {
+  const minLen = Math.min(token.length, bodyWord.length);
+  const maxLen = Math.max(token.length, bodyWord.length);
+  if (minLen < 5) {
+    return { matched: false, similarity: 0 };
+  }
+
+  // 1. Kecocokan akar kata / imbuhan (contoh: ergonomi <-> ergonomis, kerja <-> pekerjaan)
+  if (bodyWord.includes(token) || token.includes(bodyWord)) {
+    const sim = Math.min(0.95, Math.max(0.82, minLen / maxLen + 0.18));
+    return { matched: true, similarity: sim };
+  }
+
+  // 2. Kecocokan awalan bersama panjang (contoh: produktif <-> produktivitas, kalkulator <-> kalkulasi)
+  let lcp = 0;
+  while (lcp < minLen && token.charCodeAt(lcp) === bodyWord.charCodeAt(lcp)) {
+    lcp += 1;
+  }
+  if (lcp >= 6 || (lcp >= 5 && lcp / maxLen >= 0.55)) {
+    const sim = Math.min(0.92, 0.76 + (lcp / maxLen) * 0.16);
+    return { matched: true, similarity: sim };
+  }
+
+  // 3. Kemiripan jarak edit Levenshtein terbatas (contoh: kamera <-> camera, mikrofon <-> microfon)
+  const maxDist = maxLen >= 7 ? 2 : 1;
+  const dist = boundedLevenshtein(token, bodyWord, maxDist);
+  if (dist > maxDist) {
+    return { matched: false, similarity: 0 };
+  }
+  // Pagar agar kata 5 huruf seperti mouse vs house atau kabel vs tabel tidak false positive
+  if (dist === 1 && minLen === 5 && token.charCodeAt(0) !== bodyWord.charCodeAt(0)) {
+    return { matched: false, similarity: 0 };
+  }
+  if (dist === 2 && minLen < 6) {
+    return { matched: false, similarity: 0 };
+  }
+  const sim = 1 - dist / maxLen;
+  if (sim >= 0.71) {
+    return { matched: true, similarity: sim };
+  }
+  return { matched: false, similarity: 0 };
+}
+
+interface BodyTokenMatch {
+  kind: 'exact' | 'fuzzy' | 'none';
+  matchedWord: string;
+  similarity: number;
+}
+
+function findBestBodyMatch(
+  wordSet: Set<string>,
+  uniqueFuzzyBodyWords: string[],
+  token: string
+): BodyTokenMatch {
+  if (!token || wordSet.size === 0) {
+    return { kind: 'none', matchedWord: '', similarity: 0 };
+  }
+  if (hasArticleToken(wordSet, token)) {
+    return { kind: 'exact', matchedWord: token, similarity: 1 };
+  }
+  if (token.length < 5 || uniqueFuzzyBodyWords.length === 0) {
+    return { kind: 'none', matchedWord: '', similarity: 0 };
+  }
+  let bestWord = '';
+  let bestSim = 0;
+  for (let i = 0; i < uniqueFuzzyBodyWords.length; i++) {
+    const candidate = uniqueFuzzyBodyWords[i];
+    const res = computeTokenFuzzySimilarity(token, candidate);
+    if (res.matched && res.similarity > bestSim) {
+      bestSim = res.similarity;
+      bestWord = candidate;
+      if (bestSim >= 0.94) break;
+    }
+  }
+  if (bestWord) {
+    return { kind: 'fuzzy', matchedWord: bestWord, similarity: bestSim };
+  }
+  return { kind: 'none', matchedWord: '', similarity: 0 };
 }
 
 export function evaluateShopeeCandidatesForNote(
@@ -1238,6 +1375,13 @@ export function evaluateShopeeCandidatesForNote(
       bodyWordSet.add(tw);
     }
   }
+  const uniqueFuzzyBodyWords: string[] = [];
+  for (const w of bodyWordSet) {
+    if (w.length >= 5 && !MATCH_STOPWORDS.has(w) && /[a-z]/.test(w)) {
+      uniqueFuzzyBodyWords.push(w);
+    }
+  }
+
   const articleTags = (note.tags || []).map((t) => normalizeMatchTag(t)).filter(Boolean);
   const articleTagSet = new Set(articleTags);
 
@@ -1251,9 +1395,10 @@ export function evaluateShopeeCandidatesForNote(
     }
 
     const matchedSet = new Set<string>();
+    let exactMatchCount = 0;
+    let fuzzyMatchCount = 0;
 
-    // 1. Skor Tag Target / Keywords (maks 55 poin) — cek tag artikel DAN body artikel (O(1) Set lookup)
-    // Gunakan denominator efektif maks 3 kata agar judul Shopee panjang tidak mendilusi kecocokan topik.
+    // 1. Skor Tag Target / Keywords (maks 55 poin) — cek tag artikel, exact body, dan Levenshtein body
     let tagScore = 0;
     const itemTags = item.targetTags.map((t) => normalizeMatchTag(t)).filter(Boolean);
     if (itemTags.length > 0) {
@@ -1266,6 +1411,7 @@ export function evaluateShopeeCandidatesForNote(
           if (articleTagSet.has(iTag)) {
             tagMatch = 1;
             exactTagCount += 1;
+            exactMatchCount += 1;
             matchedSet.add(`#${iTag}`);
           } else {
             const iWordsForTag = iTag.split(' ');
@@ -1287,19 +1433,35 @@ export function evaluateShopeeCandidatesForNote(
         if (bodyWordSet.size > 0) {
           const iWords = iTag.split(' ').filter(Boolean);
           if (iWords.length === 1) {
-            if (hasArticleToken(bodyWordSet, iWords[0])) {
+            const res = findBestBodyMatch(bodyWordSet, uniqueFuzzyBodyWords, iWords[0]);
+            if (res.kind === 'exact') {
               bodyMatch = 1;
+              exactMatchCount += 1;
               matchedSet.add(iWords[0]);
+            } else if (res.kind === 'fuzzy') {
+              bodyMatch = Math.max(0.7, res.similarity * 0.9);
+              fuzzyMatchCount += 1;
+              matchedSet.add(
+                `~${iWords[0]}≈${res.matchedWord} (${Math.round(res.similarity * 100)}%)`
+              );
             }
           } else if (iWords.length > 1) {
-            let wHits = 0;
+            let wWeight = 0;
             for (const w of iWords) {
-              if (hasArticleToken(bodyWordSet, w)) {
-                wHits += 1;
+              const res = findBestBodyMatch(bodyWordSet, uniqueFuzzyBodyWords, w);
+              if (res.kind === 'exact') {
+                wWeight += 1;
+                exactMatchCount += 1;
                 matchedSet.add(w);
+              } else if (res.kind === 'fuzzy') {
+                wWeight += Math.max(0.7, res.similarity * 0.9);
+                fuzzyMatchCount += 1;
+                matchedSet.add(
+                  `~${w}≈${res.matchedWord} (${Math.round(res.similarity * 100)}%)`
+                );
               }
             }
-            bodyMatch = wHits / iWords.length;
+            bodyMatch = wWeight / iWords.length;
           }
         }
 
@@ -1316,37 +1478,63 @@ export function evaluateShopeeCandidatesForNote(
       );
     }
 
-    // 2. Skor Isi Body & Kata Inti Judul/CTA (maks 45 poin) — O(1) per token terhadap bodyWordSet
-    // Jika minimal 1 kata inti dari judul produk Shopee cocok dengan body artikel, skor otomatis memenuhi ambang >= 65%
-    // dan produk dengan lebih banyak kata cocok tetap berperingkat lebih tinggi (78–100).
+    // 2. Skor Isi Body & Kata Inti Judul/CTA (maks 45 poin)
+    // Prioritas 1: exact match kata inti judul Shopee -> lantai 67/80/92 (selalu di atas fuzzy murni).
+    // Prioritas 2: jika tidak ada exact match, Levenshtein/imbuhan kuat -> lantai 65/74/84.
     let bodyScore = 0;
     const titleTokens = extractMeaningfulTokens(item.title, '');
     const titleTokenSet = new Set(titleTokens);
     const coreTokens = extractMeaningfulTokens(item.title, item.ctaLabel);
-    let titleHitCount = 0;
+    let exactTitleHitCount = 0;
+    let fuzzyTitleHitCount = 0;
+
     if (coreTokens.length > 0 && bodyWordSet.size > 0) {
-      let hitCount = 0;
+      let hitWeight = 0;
       for (const tok of coreTokens) {
-        if (hasArticleToken(bodyWordSet, tok)) {
-          hitCount += 1;
+        const res = findBestBodyMatch(bodyWordSet, uniqueFuzzyBodyWords, tok);
+        if (res.kind === 'exact') {
+          hitWeight += 1;
+          exactMatchCount += 1;
           matchedSet.add(tok);
           if (titleTokenSet.has(tok)) {
-            titleHitCount += 1;
+            exactTitleHitCount += 1;
+          }
+        } else if (res.kind === 'fuzzy') {
+          hitWeight += Math.max(0.75, res.similarity * 0.9);
+          fuzzyMatchCount += 1;
+          matchedSet.add(
+            `~${tok}≈${res.matchedWord} (${Math.round(res.similarity * 100)}%)`
+          );
+          if (titleTokenSet.has(tok)) {
+            fuzzyTitleHitCount += 1;
           }
         }
       }
       const effectiveBodyDenom = Math.min(coreTokens.length, 3);
-      bodyScore = Math.min(45, (hitCount / Math.max(1, effectiveBodyDenom)) * 45);
-      if (titleHitCount >= 1) {
-        bodyScore = Math.max(bodyScore, titleHitCount >= 3 ? 45 : titleHitCount === 2 ? 38 : 32);
+      bodyScore = Math.min(45, (hitWeight / Math.max(1, effectiveBodyDenom)) * 45);
+      if (exactTitleHitCount >= 1) {
+        bodyScore = Math.max(
+          bodyScore,
+          exactTitleHitCount >= 3 ? 45 : exactTitleHitCount === 2 ? 38 : 32
+        );
+      } else if (fuzzyTitleHitCount >= 1) {
+        bodyScore = Math.max(
+          bodyScore,
+          fuzzyTitleHitCount >= 3 ? 40 : fuzzyTitleHitCount === 2 ? 34 : 29
+        );
       }
     }
 
     let rawTotal = tagScore + bodyScore;
-    if (titleHitCount >= 1) {
-      const floorScore = titleHitCount >= 3 ? 90 : titleHitCount === 2 ? 78 : SHOPEE_MATCH_THRESHOLD;
+    if (exactTitleHitCount >= 1) {
+      const floorScore = exactTitleHitCount >= 3 ? 92 : exactTitleHitCount === 2 ? 80 : 67;
       rawTotal = Math.max(rawTotal, floorScore);
+    } else if (fuzzyTitleHitCount >= 1) {
+      const fuzzyFloor =
+        fuzzyTitleHitCount >= 3 ? 84 : fuzzyTitleHitCount === 2 ? 74 : SHOPEE_MATCH_THRESHOLD;
+      rawTotal = Math.max(rawTotal, fuzzyFloor);
     }
+
     const totalScore = Math.min(100, Math.round(rawTotal * 10) / 10);
     const matchedKeywords = Array.from(matchedSet);
     const entry: ScoredShopeeCandidate = {
@@ -1355,6 +1543,8 @@ export function evaluateShopeeCandidatesForNote(
       tagScore: Math.round(tagScore * 10) / 10,
       bodyScore: Math.round(bodyScore * 10) / 10,
       matchedCount: matchedKeywords.length,
+      exactMatchCount,
+      fuzzyMatchCount,
       matchedKeywords,
     };
     evaluatedItems.push(entry);
@@ -1364,7 +1554,9 @@ export function evaluateShopeeCandidatesForNote(
   }
 
   const sortScored = (a: ScoredShopeeCandidate, b: ScoredShopeeCandidate) =>
-    b.score - a.score || b.matchedCount - a.matchedCount;
+    b.score - a.score ||
+    b.exactMatchCount - a.exactMatchCount ||
+    b.matchedCount - a.matchedCount;
   matchedPool.sort(sortScored);
   evaluatedItems.sort(sortScored);
   return { usableItems, matchedPool, evaluatedItems, fallbackItems };
@@ -1418,10 +1610,8 @@ export function selectShopeeProductWithDiagnostics(
   }
 ): ShopeeSelectionDiagnostics {
   const placement = options?.placement || 'bottom';
-  const { matchedPool, evaluatedItems, fallbackItems } = evaluateShopeeCandidatesForNote(
-    rotator,
-    note
-  );
+  const { usableItems, matchedPool, evaluatedItems, fallbackItems } =
+    evaluateShopeeCandidatesForNote(rotator, note);
 
   if (matchedPool.length > 0) {
     const topScore = matchedPool[0].score;
@@ -1462,31 +1652,54 @@ export function selectShopeeProductWithDiagnostics(
     fbPool = fbPool.filter((it) => it.id !== options.excludeItemId);
   }
 
-  if (fbPool.length === 0) {
+  if (fbPool.length > 0) {
+    const pickedFallback = pickFromOrderedCandidates(
+      fbPool,
+      note.slug,
+      placement,
+      rotator.rotationOrder,
+      options?.advancePointer !== false
+    );
+
     return {
-      selected: null,
-      mode: 'none',
+      selected: pickedFallback,
+      mode: pickedFallback ? 'fallback-global' : 'none',
       matchedPool: [],
       evaluatedItems,
-      fallbackCount: 0,
+      fallbackCount: fallbackItems.length,
       topScore: evaluatedItems[0]?.score || 0,
     };
   }
 
-  const pickedFallback = pickFromOrderedCandidates(
-    fbPool,
-    note.slug,
-    placement,
-    rotator.rotationOrder,
-    options?.advancePointer !== false
-  );
+  // Opsi tambahan: izinkan semua artikel lolos threshold (>= minPublicWords) memasang widget dari seluruh produk aktif
+  if (rotator.fallbackToAllWhenNoTagMatch && usableItems.length > 0) {
+    let allPool = usableItems;
+    if (options?.excludeItemId && allPool.length > 1) {
+      allPool = allPool.filter((it) => it.id !== options.excludeItemId);
+    }
+    const pickedAny = pickFromOrderedCandidates(
+      allPool,
+      note.slug,
+      placement,
+      rotator.rotationOrder,
+      options?.advancePointer !== false
+    );
+    return {
+      selected: pickedAny,
+      mode: pickedAny ? 'fallback-all' : 'none',
+      matchedPool: [],
+      evaluatedItems,
+      fallbackCount: allPool.length,
+      topScore: evaluatedItems[0]?.score || 0,
+    };
+  }
 
   return {
-    selected: pickedFallback,
-    mode: pickedFallback ? 'fallback-global' : 'none',
+    selected: null,
+    mode: 'none',
     matchedPool: [],
     evaluatedItems,
-    fallbackCount: fallbackItems.length,
+    fallbackCount: 0,
     topScore: evaluatedItems[0]?.score || 0,
   };
 }

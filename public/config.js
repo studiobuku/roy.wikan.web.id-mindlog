@@ -255,7 +255,7 @@ window.DEVLOG_CONFIG = {
       "enabled": false,
       "affiliateId": "",
       "redirHost": "s.shopee.co.id",
-      "subIdPrefix": "",
+      "subIdPrefix": "aisDevCvigrbnfafvmycjredlAsiaNortheastRunApp",
       "rotationOrder": "sequential",
       "placement": "bottom",
       "displayMode": "auto",
@@ -264,6 +264,7 @@ window.DEVLOG_CONFIG = {
       "autoMarkEmptyTagAsFallbackGlobal": true,
       "fallbackToAllWhenNoTagMatch": true,
       "stripTrackingQueryParams": true,
+      "minPublicWords": 300,
       "excludedSlugs": [],
       "excludedTags": [],
       "items": []

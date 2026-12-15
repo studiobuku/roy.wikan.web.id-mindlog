@@ -21,7 +21,6 @@ import {
   DEFAULT_SHOPEE_TRANSPARENCY_EN,
   DEFAULT_SHOPEE_TRANSPARENCY_ID,
   SHOPEE_MATCH_THRESHOLD,
-  SHOPEE_MIN_PUBLIC_WORDS,
   SHOPEE_REDIR_HOSTS,
   SHOPEE_ROTATOR_POINTER_KEY,
   analyzeShopeeUrl,
@@ -34,6 +33,7 @@ import {
   normalizeTagList,
   parseShopeeBulkInput,
   sanitizeShopeeAffiliateId,
+  sanitizeShopeeMinPublicWords,
   sanitizeShopeeSubIdPrefix,
   sanitizeShopeeSubIdPrefixInput,
   selectShopeeProductWithDiagnostics,
@@ -88,6 +88,8 @@ export function ShopeeRotatorPanel({
   const [itemSearch, setItemSearch] = useState('');
   const [articleSearch, setArticleSearch] = useState('');
   const [subIdPrefixInput, setSubIdPrefixInput] = useState(rotator.subIdPrefix);
+  const [minWordsInput, setMinWordsInput] = useState(String(rotator.minPublicWords));
+  const [auditFilter, setAuditFilter] = useState<'above-threshold' | 'all'>('above-threshold');
   const [excludedTagsInput, setExcludedTagsInput] = useState(
     rotator.excludedTags.join(', ')
   );
@@ -99,6 +101,10 @@ export function ShopeeRotatorPanel({
   useEffect(() => {
     setSubIdPrefixInput(rotator.subIdPrefix);
   }, [rotator.subIdPrefix]);
+
+  useEffect(() => {
+    setMinWordsInput(String(rotator.minPublicWords));
+  }, [rotator.minPublicWords]);
 
   const publishedNotes = useMemo(
     () => notes.filter((n) => n.status === 'published'),
@@ -374,6 +380,45 @@ export function ShopeeRotatorPanel({
     return { gate, contentGate, diag };
   }, [simNote, eligibilityMap.map, config, rotator]);
 
+  const articleAuditRows = useMemo(() => {
+    if (publishedNotes.length === 0 || rotator.items.length === 0) return [];
+    const evalRotator: ShopeeRotatorConfig = {
+      ...rotator,
+      affiliateId: rotator.affiliateId || '14354840000',
+    };
+    const placementMode = rotator.placement === 'mid' ? 'mid' : 'bottom';
+    return publishedNotes
+      .map((note) => {
+        const entry = eligibilityMap.map.get(note.slug);
+        const contentGate =
+          entry?.content ||
+          isArticleEligibleForShopeeRotator(config, note, undefined, {
+            ignoreGlobalSwitches: true,
+          });
+        const meetsThreshold = contentGate.publicWordCount >= rotator.minPublicWords;
+        const diag =
+          meetsThreshold || auditFilter === 'all'
+            ? selectShopeeProductWithDiagnostics(evalRotator, note, {
+                placement: placementMode,
+                advancePointer: false,
+              })
+            : null;
+        return {
+          note,
+          contentGate,
+          meetsThreshold,
+          diag,
+          topCandidate: diag?.evaluatedItems[0] || null,
+        };
+      })
+      .filter((row) => auditFilter === 'all' || row.meetsThreshold)
+      .sort((a, b) => {
+        const scoreDiff = (b.topCandidate?.score ?? -1) - (a.topCandidate?.score ?? -1);
+        if (scoreDiff !== 0) return scoreDiff;
+        return b.contentGate.publicWordCount - a.contentGate.publicWordCount;
+      });
+  }, [publishedNotes, rotator, eligibilityMap.map, config, auditFilter]);
+
   const activeProblemList = bulkPreview?.skipped.length
     ? bulkPreview.skipped
     : lastImportProblems;
@@ -398,8 +443,8 @@ export function ShopeeRotatorPanel({
               </span>
               <span className="block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                 {en
-                  ? `${activeItemsCount} active (${fallbackGlobalCount} global fallback) · ${eligibilityMap.contentEligible}/${eligibilityMap.totalPublished} content-ready (≥${SHOPEE_MIN_PUBLIC_WORDS} words), ${eligibilityMap.excluded} excluded, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} words.`
-                  : `${activeItemsCount} produk aktif (${fallbackGlobalCount} cadangan global) · ${eligibilityMap.contentEligible}/${eligibilityMap.totalPublished} artikel memenuhi syarat konten (≥${SHOPEE_MIN_PUBLIC_WORDS} kata), ${eligibilityMap.excluded} dikecualikan, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} kata.`}
+                  ? `${activeItemsCount} active (${fallbackGlobalCount} global fallback) · ${eligibilityMap.contentEligible}/${eligibilityMap.totalPublished} content-ready (≥${rotator.minPublicWords} words), ${eligibilityMap.excluded} excluded, ${eligibilityMap.tooShort} <${rotator.minPublicWords} words.`
+                  : `${activeItemsCount} produk aktif (${fallbackGlobalCount} cadangan global) · ${eligibilityMap.contentEligible}/${eligibilityMap.totalPublished} artikel memenuhi syarat konten (≥${rotator.minPublicWords} kata), ${eligibilityMap.excluded} dikecualikan, ${eligibilityMap.tooShort} <${rotator.minPublicWords} kata.`}
                 {!rotator.enabled
                   ? en
                     ? ' (Master switch OFF)'
@@ -612,9 +657,9 @@ export function ShopeeRotatorPanel({
           </div>
         </div>
 
-        {/* Site-Wide Transparency Label & Auto-Fallback Options */}
+        {/* Site-Wide Transparency Label, Word Threshold & Auto-Fallback Options */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-orange-200/70 dark:border-orange-900/40 items-end">
-          <div className="md:col-span-5 space-y-1.5">
+          <div className="md:col-span-4 space-y-1.5">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -626,23 +671,9 @@ export function ShopeeRotatorPanel({
               />
               <span>
                 {en
-                  ? 'Show Site-Wide Transparency Label (SEO & AdSense)'
-                  : 'Tampilkan Label Transparansi Tingkat Situs (SEO & AdSense)'}
+                  ? 'Show Site-Wide Transparency Label'
+                  : 'Tampilkan Label Transparansi Situs'}
               </span>
-            </label>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {en
-                ? 'Displays item label_badge if set, or falls back to the site default label below.'
-                : 'Menampilkan label_badge item bila diisi, atau memakai label bawaan di samping.'}
-            </p>
-          </div>
-
-          <div className="md:col-span-3">
-            <label
-              htmlFor="shopee-default-transparency-label"
-              className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1"
-            >
-              {en ? 'Default Transparency Label' : 'Label Transparansi Bawaan'}
             </label>
             <input
               id="shopee-default-transparency-label"
@@ -653,12 +684,77 @@ export function ShopeeRotatorPanel({
                 updateRotator({ defaultTransparencyLabel: e.target.value })
               }
               onBlur={() => updateRotator({}, true)}
+              aria-label={en ? 'Default Transparency Label' : 'Label Transparansi Bawaan'}
               placeholder={en ? DEFAULT_SHOPEE_TRANSPARENCY_EN : DEFAULT_SHOPEE_TRANSPARENCY_ID}
               className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
             />
           </div>
 
+          <div className="md:col-span-4">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label
+                htmlFor="shopee-min-words-input"
+                className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+              >
+                {en ? 'Min Words Threshold' : 'Threshold Minimal Kata Artikel'}
+              </label>
+              <div className="flex items-center gap-1">
+                {[50, 100, 150, 300].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setMinWordsInput(String(preset));
+                      updateRotator({ minPublicWords: preset }, true);
+                    }}
+                    className={`px-1.5 py-0.5 text-[10px] font-mono rounded border ${
+                      rotator.minPublicWords === preset
+                        ? 'border-orange-500 bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-200 font-bold'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              id="shopee-min-words-input"
+              type="number"
+              min={1}
+              max={5000}
+              value={minWordsInput}
+              onChange={(e) => setMinWordsInput(e.target.value)}
+              onBlur={() => {
+                const nextMin = sanitizeShopeeMinPublicWords(minWordsInput);
+                setMinWordsInput(String(nextMin));
+                updateRotator({ minPublicWords: nextMin }, true);
+              }}
+              className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            />
+            <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+              {en
+                ? 'Articles with public words >= threshold get scored (default 300).'
+                : 'Artikel publik >= threshold kata ikut dinilai & dipasang link (default 300).'}
+            </p>
+          </div>
+
           <div className="md:col-span-4 space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+            <label className="inline-flex items-start gap-2 cursor-pointer font-semibold text-orange-900 dark:text-orange-200">
+              <input
+                type="checkbox"
+                checked={rotator.fallbackToAllWhenNoTagMatch}
+                onChange={(e) =>
+                  updateRotator({ fallbackToAllWhenNoTagMatch: e.target.checked }, true)
+                }
+                className="mt-0.5 rounded border-slate-300 dark:border-slate-700"
+              />
+              <span>
+                {en
+                  ? `Allow widget on all articles >= ${rotator.minPublicWords} words (rotate all active products if score < 65)`
+                  : `Semua artikel >= ${rotator.minPublicWords} kata boleh pasang widget (rotasi semua produk aktif jika skor < 65)`}
+              </span>
+            </label>
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -828,6 +924,16 @@ export function ShopeeRotatorPanel({
                         {simEvaluation.diag.selected?.title} (
                         {simEvaluation.diag.fallbackCount} {en ? 'fallback items' : 'item cadangan'})
                       </>
+                    ) : simEvaluation.diag.mode === 'fallback-all' ? (
+                      <>
+                        <strong>
+                          {en
+                            ? `Active Pool Fallback (≥ ${rotator.minPublicWords}w)`
+                            : `Pasang Semua Artikel ≥ ${rotator.minPublicWords} Kata`}
+                        </strong>
+                        : {simEvaluation.diag.selected?.title} ({simEvaluation.diag.fallbackCount}{' '}
+                        {en ? 'active items' : 'produk aktif'})
+                      </>
                     ) : (
                       <span className="text-slate-500">
                         {en
@@ -845,10 +951,10 @@ export function ShopeeRotatorPanel({
                 <div className="pt-2 border-t border-amber-200/70 dark:border-amber-900/40 space-y-1">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     {en
-                      ? 'Top Product Matching Scores (Threshold ≥ 65):'
-                      : 'Rincian Skor Pencocokan Produk Teratas (Ambang ≥ 65):'}
+                      ? 'Top Product Matching Scores (Exact + Levenshtein, Threshold ≥ 65):'
+                      : 'Rincian Skor Produk Teratas (Exact + Kemiripan Levenshtein, Ambang ≥ 65):'}
                   </div>
-                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                  <div className="space-y-1 max-h-40 overflow-y-auto">
                     {simEvaluation.diag.evaluatedItems.slice(0, 5).map((cand) => (
                       <div
                         key={cand.item.id}
@@ -885,6 +991,124 @@ export function ShopeeRotatorPanel({
                   </div>
                 </div>
               )}
+
+            {/* Audit Skor Semua Artikel (> Threshold Kata) */}
+            {publishedNotes.length > 0 && (
+              <div className="pt-2.5 border-t border-amber-200/70 dark:border-amber-900/40 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                    {en
+                      ? `Article Score Audit (${articleAuditRows.length} articles · Exact + Levenshtein)`
+                      : `Audit Skor Tiap Artikel (${articleAuditRows.length} artikel · Exact + Kemiripan Levenshtein)`}
+                  </span>
+                  <div className="flex items-center gap-1 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setAuditFilter('above-threshold')}
+                      className={`px-2 py-0.5 rounded border font-semibold ${
+                        auditFilter === 'above-threshold'
+                          ? 'border-amber-500 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {en
+                        ? `≥ ${rotator.minPublicWords} Words`
+                        : `≥ ${rotator.minPublicWords} Kata`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuditFilter('all')}
+                      className={`px-2 py-0.5 rounded border font-semibold ${
+                        auditFilter === 'all'
+                          ? 'border-amber-500 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'
+                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {en ? 'All Published' : 'Semua Terbit'}
+                    </button>
+                  </div>
+                </div>
+
+                {articleAuditRows.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {en
+                      ? `No published articles have >= ${rotator.minPublicWords} public words yet. Lower the "Min Words Threshold" above or switch to "All Published" to inspect exact word counts.`
+                      : `Belum ada artikel terbit dengan jumlah kata publik >= ${rotator.minPublicWords} kata. Turunkan "Threshold Minimal Kata Artikel" di atas atau klik "Semua Terbit" untuk melihat jumlah kata tiap artikel.`}
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {articleAuditRows.map((row) => {
+                      const top = row.topCandidate;
+                      const matchedViaPool = row.diag?.mode === 'matched-pool';
+                      const matchedViaFallback =
+                        row.diag?.mode === 'fallback-global' || row.diag?.mode === 'fallback-all';
+                      const isSelectedRow = simNote?.slug === row.note.slug;
+                      return (
+                        <button
+                          key={row.note.slug}
+                          type="button"
+                          onClick={() => setSimNoteSlug(row.note.slug)}
+                          className={`w-full text-left px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] transition-colors ${
+                            isSelectedRow
+                              ? 'bg-amber-50/90 dark:bg-amber-950/35'
+                              : 'bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900/60'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {row.note.title}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                                ({row.contentGate.publicWordCount} {en ? 'w' : 'kata'})
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              {top ? (
+                                <>
+                                  {en ? 'Top Product' : 'Produk Teratas'}: {top.item.title}
+                                  {top.matchedKeywords.length > 0
+                                    ? ` · ${top.matchedKeywords.slice(0, 4).join(', ')}`
+                                    : ''}
+                                </>
+                              ) : (
+                                en ? 'No active Shopee product' : 'Belum ada produk Shopee aktif'
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
+                            {!row.contentGate.eligible && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 font-semibold">
+                                {row.contentGate.reason}
+                              </span>
+                            )}
+                            {top && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded font-bold tabular-nums ${
+                                  matchedViaPool
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                    : matchedViaFallback
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {top.score}/100
+                                {row.diag?.mode === 'fallback-global'
+                                  ? ' (Fallback)'
+                                  : row.diag?.mode === 'fallback-all'
+                                  ? ' (Semua Produk)'
+                                  : ''}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1298,13 +1522,13 @@ export function ShopeeRotatorPanel({
           <div>
             <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
               {en
-                ? 'Fast Opt-Out Gate & Exclusions (Published ≥ 300 Words Only)'
-                : 'Gerbang Awal Cepat & Pengecualian Artikel (Hanya Published ≥ 300 Kata)'}
+                ? `Fast Opt-Out Gate & Exclusions (Published ≥ ${rotator.minPublicWords} Words Only)`
+                : `Gerbang Awal Cepat & Pengecualian Artikel (Hanya Published ≥ ${rotator.minPublicWords} Kata)`}
             </h4>
             <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
               {en
-                ? `Drafts, articles below ${SHOPEE_MIN_PUBLIC_WORDS} public words, locked/widget-only posts, excluded tags, and opted-out articles return null before scoring.`
-                : `Draft, artikel < ${SHOPEE_MIN_PUBLIC_WORDS} kata, artikel yang hanya berisi blok terkunci/widget, tag pengecualian global, dan artikel bertanda "Kecualikan dari rotasi Shopee Affiliate" otomatis dilewati sebelum memproses produk.`}
+                ? `Drafts, articles below ${rotator.minPublicWords} public words, locked/widget-only posts, excluded tags, and opted-out articles return null before scoring.`
+                : `Draft, artikel < ${rotator.minPublicWords} kata, artikel yang hanya berisi blok terkunci/widget, tag pengecualian global, dan artikel bertanda "Kecualikan dari rotasi Shopee Affiliate" otomatis dilewati sebelum memproses produk.`}
             </p>
           </div>
         </div>
@@ -1378,7 +1602,7 @@ export function ShopeeRotatorPanel({
                     ? 'Excluded Tag'
                     : 'Tag Pengecualian'
                   : contentGate?.reason === 'below-min-words'
-                  ? `< ${SHOPEE_MIN_PUBLIC_WORDS} ${en ? 'words' : 'kata'} (${wordCnt})`
+                  ? `< ${rotator.minPublicWords} ${en ? 'words' : 'kata'} (${wordCnt})`
                   : liveGate?.reason === 'disabled'
                   ? `${en ? 'Content OK' : 'Konten OK'} (${wordCnt}) · ${en ? 'Off' : 'Nonaktif'}`
                   : liveGate?.reason === 'no-active-items'
