@@ -1,0 +1,1326 @@
+import {
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
+  ClipboardCopy,
+  Eye,
+  FileSpreadsheet,
+  Link2,
+  Plus,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { isEnglishLang } from '../lib/i18n';
+import {
+  DEFAULT_SHOPEE_CTA_EN,
+  DEFAULT_SHOPEE_CTA_ID,
+  DEFAULT_SHOPEE_TRANSPARENCY_EN,
+  DEFAULT_SHOPEE_TRANSPARENCY_ID,
+  SHOPEE_MATCH_THRESHOLD,
+  SHOPEE_MIN_PUBLIC_WORDS,
+  SHOPEE_REDIR_HOSTS,
+  SHOPEE_ROTATOR_POINTER_KEY,
+  analyzeShopeeUrl,
+  buildDefaultShopeeSubIdPrefix,
+  buildShopeeAffiliateUrl,
+  exportShopeeItemsToPipeText,
+  isArticleEligibleForShopeeRotator,
+  normalizeShopeeRotatorConfig,
+  normalizeSlugList,
+  normalizeTagList,
+  parseShopeeBulkInput,
+  sanitizeShopeeAffiliateId,
+  sanitizeShopeeSubIdPrefix,
+  sanitizeShopeeSubIdPrefixInput,
+  selectShopeeProductWithDiagnostics,
+} from '../lib/shopeeAffiliate';
+import type {
+  DevLogConfig,
+  Note,
+  ShopeeProductItem,
+  ShopeeRotatorConfig,
+  ShopeeRotatorDisplayMode,
+  ShopeeRotatorOrder,
+  ShopeeRotatorPlacement,
+} from '../types/note';
+import { ShopeeAffiliateCard } from './ShopeeAffiliateCard';
+import { ShopeeBookmarkletBuilder } from './ShopeeBookmarkletBuilder';
+
+interface ShopeeRotatorPanelProps {
+  config: DevLogConfig;
+  notes: Note[];
+  onUpdateShopeeRotator: (next: ShopeeRotatorConfig, immediateRemote?: boolean) => void;
+}
+
+const SAMPLE_BULK_TEXT_ID = `https://shopee.co.id/Mouse-Wireless-Ergonomis-Silent-Click-i.123456.7890123 | Mouse Wireless Silent Ergonomis | Nyaman dipakai kerja seharian tanpa bunyi klik berisik, baterai awet hingga 3 bulan. | https://down-id.img.susercontent.com/file/id-11134207-sample-mouse.webp | produktivitas, laptop, kerja | Cek Harga di Shopee | Pilihan Editor
+https://shopee.co.id/Stand-Laptop-Aluminium-Lipat-Portable-i.223344.5566778 | Stand Laptop Aluminium Lipat | Jaga postur leher saat mengetik dan bantu sirkulasi udara laptop tetap dingin. |  | laptop, meja-kerja |  | 
+https://shopee.co.id/Buku-Catatan-Grid-Hardcover-A5-i.998877.1122334 | Buku Catatan Grid A5 Hardcover | Kertas tebal 100gsm anti tembus tinta untuk catatan belajar dan sketsa proyek. |  |  | Lihat Produk | `;
+
+const SAMPLE_BULK_TEXT_EN = `https://shopee.co.id/Ergonomic-Silent-Wireless-Mouse-i.123456.7890123 | Ergonomic Silent Wireless Mouse | Comfortable all-day grip with quiet clicks and long battery life. | https://down-id.img.susercontent.com/file/id-11134207-sample-mouse.webp | productivity, laptop | Check Price on Shopee | Editor Pick
+https://shopee.co.id/Foldable-Aluminum-Laptop-Stand-i.223344.5566778 | Foldable Aluminum Laptop Stand | Improves posture and keeps laptop airflow cool during long coding sessions. |  | laptop, desk |  | 
+https://shopee.co.id/A5-Hardcover-Grid-Notebook-i.998877.1122334 | A5 Hardcover Grid Notebook | Thick 100gsm bleed-resistant paper for study notes and sketches. |  |  | View Deal | `;
+
+export function ShopeeRotatorPanel({
+  config,
+  notes,
+  onUpdateShopeeRotator,
+}: ShopeeRotatorPanelProps) {
+  const en = isEnglishLang(config.site.language);
+  const rotator = useMemo(
+    () => normalizeShopeeRotatorConfig(config.site.shopeeRotator, config.site.baseUrl),
+    [config.site.shopeeRotator, config.site.baseUrl]
+  );
+
+  const autoDefaultSubIdPrefix = useMemo(
+    () => buildDefaultShopeeSubIdPrefix(config.site.baseUrl),
+    [config.site.baseUrl]
+  );
+
+  const [bulkInput, setBulkInput] = useState('');
+  const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);
+  const [lastImportProblems, setLastImportProblems] = useState<
+    Array<{ line: number; reason: string; raw: string }>
+  >([]);
+  const [itemSearch, setItemSearch] = useState('');
+  const [articleSearch, setArticleSearch] = useState('');
+  const [subIdPrefixInput, setSubIdPrefixInput] = useState(rotator.subIdPrefix);
+  const [excludedTagsInput, setExcludedTagsInput] = useState(
+    rotator.excludedTags.join(', ')
+  );
+  const [previewItemId, setPreviewItemId] = useState<string>('');
+  const [previewSlug, setPreviewSlug] = useState<string>('panduan-memilih-peralatan-kerja');
+  const [simNoteSlug, setSimNoteSlug] = useState<string>('');
+  const [copiedPipe, setCopiedPipe] = useState(false);
+
+  useEffect(() => {
+    setSubIdPrefixInput(rotator.subIdPrefix);
+  }, [rotator.subIdPrefix]);
+
+  const publishedNotes = useMemo(
+    () => notes.filter((n) => n.status === 'published'),
+    [notes]
+  );
+
+  const eligibilityMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof isArticleEligibleForShopeeRotator>>();
+    let eligible = 0;
+    let excluded = 0;
+    let tooShort = 0;
+    for (const note of publishedNotes) {
+      const res = isArticleEligibleForShopeeRotator(config, note);
+      map.set(note.slug, res);
+      if (res.eligible) {
+        eligible += 1;
+      } else if (
+        res.reason === 'excluded-slug' ||
+        res.reason === 'excluded-tag' ||
+        res.reason === 'article-override-hide'
+      ) {
+        excluded += 1;
+      } else if (res.reason === 'below-min-words') {
+        tooShort += 1;
+      }
+    }
+    return {
+      map,
+      eligible,
+      excluded,
+      tooShort,
+      totalPublished: publishedNotes.length,
+    };
+  }, [config, publishedNotes]);
+
+  const activeItemsCount = useMemo(
+    () => rotator.items.filter((it) => it.enabled && it.productUrl).length,
+    [rotator.items]
+  );
+
+  const fallbackGlobalCount = useMemo(
+    () =>
+      rotator.items.filter((it) => it.enabled && it.productUrl && it.isFallbackGlobal).length,
+    [rotator.items]
+  );
+
+  const bulkPreview = useMemo(
+    () =>
+      bulkInput.trim()
+        ? parseShopeeBulkInput(bulkInput, {
+            stripTrackingQueryParams: rotator.stripTrackingQueryParams,
+            autoMarkEmptyTagAsFallbackGlobal: rotator.autoMarkEmptyTagAsFallbackGlobal,
+            en,
+          })
+        : null,
+    [
+      bulkInput,
+      rotator.stripTrackingQueryParams,
+      rotator.autoMarkEmptyTagAsFallbackGlobal,
+      en,
+    ]
+  );
+
+  const updateRotator = (
+    patch: Partial<ShopeeRotatorConfig>,
+    immediateRemote = false
+  ) => {
+    onUpdateShopeeRotator(
+      {
+        ...rotator,
+        ...patch,
+      },
+      immediateRemote
+    );
+  };
+
+  const handleBulkImport = (mode: 'append' | 'replace') => {
+    const parsed = parseShopeeBulkInput(bulkInput, {
+      stripTrackingQueryParams: rotator.stripTrackingQueryParams,
+      autoMarkEmptyTagAsFallbackGlobal: rotator.autoMarkEmptyTagAsFallbackGlobal,
+      en,
+    });
+    setLastImportProblems(parsed.skipped);
+
+    if (parsed.items.length === 0) {
+      setBulkFeedback(
+        en
+          ? 'No valid Shopee product rows found. Review the problematic rows below.'
+          : 'Tidak ada baris produk Shopee yang valid. Periksa daftar peringatan baris bermasalah di bawah.'
+      );
+      return;
+    }
+
+    const nextItems =
+      mode === 'replace'
+        ? parsed.items
+        : [...rotator.items, ...parsed.items].slice(0, 300);
+
+    updateRotator({ items: nextItems }, true);
+    setBulkInput('');
+    setBulkFeedback(
+      en
+        ? `${parsed.items.length} products ${mode === 'replace' ? 'loaded (replaced pool)' : 'added'} (${parsed.autoWrappedCount} ready for an_redir, ${parsed.skipped.length} problematic rows skipped).`
+        : `${parsed.items.length} produk berhasil ${mode === 'replace' ? 'mengganti pool' : 'ditambahkan'} (${parsed.autoWrappedCount} siap auto-wrap an_redir, ${parsed.skipped.length} baris bermasalah dilewati).`
+    );
+    window.setTimeout(() => setBulkFeedback(null), 6000);
+  };
+
+  const handleAddSingleBlankItem = () => {
+    const nextItem: ShopeeProductItem = {
+      id: `shp-${Date.now().toString(36)}`,
+      enabled: true,
+      productUrl: 'https://shopee.co.id/',
+      title: en ? 'New Shopee Product' : 'Produk Shopee Baru',
+      description: '',
+      imageUrl: '',
+      targetTags: [],
+      ctaLabel: en ? DEFAULT_SHOPEE_CTA_EN : DEFAULT_SHOPEE_CTA_ID,
+      isFallbackGlobal: rotator.autoMarkEmptyTagAsFallbackGlobal,
+    };
+    updateRotator({ items: [nextItem, ...rotator.items].slice(0, 300) }, false);
+  };
+
+  const handleUpdateItem = (id: string, patch: Partial<ShopeeProductItem>, immediateRemote = false) => {
+    const nextItems = rotator.items.map((item) =>
+      item.id === id ? { ...item, ...patch } : item
+    );
+    updateRotator({ items: nextItems }, immediateRemote);
+  };
+
+  const handleDeleteItem = (id: string) => {
+    const nextItems = rotator.items.filter((item) => item.id !== id);
+    updateRotator({ items: nextItems }, true);
+  };
+
+  const handleCopyPoolAsPipe = async () => {
+    const txt = exportShopeeItemsToPipeText(rotator.items);
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      setCopiedPipe(true);
+      window.setTimeout(() => setCopiedPipe(false), 2500);
+    } catch {
+      setBulkInput(txt);
+    }
+  };
+
+  const handleResetPointer = () => {
+    try {
+      window.sessionStorage.removeItem(SHOPEE_ROTATOR_POINTER_KEY);
+    } catch {
+      // ignore
+    }
+    setBulkFeedback(
+      en ? 'Session rotation pointer reset.' : 'Pointer rotasi sesi berhasil di-reset.'
+    );
+    window.setTimeout(() => setBulkFeedback(null), 2500);
+  };
+
+  const toggleExcludedSlug = (rawSlug: string) => {
+    const clean = rawSlug.trim().toLowerCase();
+    if (!clean) return;
+    const exists = rotator.excludedSlugs.includes(clean);
+    const next = exists
+      ? rotator.excludedSlugs.filter((s) => s !== clean)
+      : [...rotator.excludedSlugs, clean];
+    updateRotator({ excludedSlugs: normalizeSlugList(next) }, true);
+  };
+
+  const filteredItems = useMemo(() => {
+    const q = itemSearch.trim().toLowerCase();
+    if (!q) return rotator.items;
+    return rotator.items.filter(
+      (it) =>
+        it.title.toLowerCase().includes(q) ||
+        it.description.toLowerCase().includes(q) ||
+        it.productUrl.toLowerCase().includes(q) ||
+        it.targetTags.some((t) => t.toLowerCase().includes(q))
+    );
+  }, [rotator.items, itemSearch]);
+
+  const filteredPublishedNotes = useMemo(() => {
+    const q = articleSearch.trim().toLowerCase();
+    const list = q
+      ? publishedNotes.filter(
+          (n) =>
+            n.title.toLowerCase().includes(q) ||
+            n.slug.toLowerCase().includes(q) ||
+            n.tags.some((t) => t.toLowerCase().includes(q))
+        )
+      : publishedNotes;
+    return list.slice(0, 40);
+  }, [publishedNotes, articleSearch]);
+
+  const previewItem: ShopeeProductItem = useMemo(() => {
+    const found = rotator.items.find((it) => it.id === previewItemId);
+    if (found) return found;
+    if (rotator.items[0]) return rotator.items[0];
+    return {
+      id: 'preview-sample',
+      enabled: true,
+      productUrl: 'https://shopee.co.id/Mouse-Wireless-Silent-Ergonomis-i.123456.7890123',
+      title: en ? 'Sample Shopee Product Card' : 'Contoh Kartu Produk Shopee Affiliate',
+      description: en
+        ? 'Paste your pipe-delimited Shopee product rows below and the blog wraps them into an_redir links automatically.'
+        : 'Tempel daftar produk format pipa (|) di bawah dan blog otomatis membungkusnya ke link an_redir beserta sub_id artikel.',
+      imageUrl: '',
+      targetTags: ['produktivitas'],
+      ctaLabel: en ? DEFAULT_SHOPEE_CTA_EN : DEFAULT_SHOPEE_CTA_ID,
+      badge: '',
+      isFallbackGlobal: true,
+    };
+  }, [rotator.items, previewItemId, en]);
+
+  const previewBuiltUrl = useMemo(
+    () =>
+      buildShopeeAffiliateUrl({
+        productUrl: previewItem.productUrl,
+        affiliateId: rotator.affiliateId || '14354840000',
+        redirHost: rotator.redirHost,
+        slug: previewSlug || 'contoh-artikel',
+        placement: rotator.placement === 'mid' ? 'mid' : 'bottom',
+        subIdPrefix: subIdPrefixInput || rotator.subIdPrefix,
+        siteBaseUrl: config.site.baseUrl,
+        stripTrackingQueryParams: rotator.stripTrackingQueryParams,
+      }),
+    [previewItem.productUrl, rotator, previewSlug, subIdPrefixInput, config.site.baseUrl]
+  );
+
+  const simNote = useMemo(
+    () =>
+      publishedNotes.find((n) => n.slug === simNoteSlug) || publishedNotes[0] || null,
+    [publishedNotes, simNoteSlug]
+  );
+
+  const simEvaluation = useMemo(() => {
+    if (!simNote) return null;
+    const gate = eligibilityMap.map.get(simNote.slug) || isArticleEligibleForShopeeRotator(config, simNote);
+    const diag = selectShopeeProductWithDiagnostics(rotator, simNote, {
+      placement: rotator.placement === 'mid' ? 'mid' : 'bottom',
+      advancePointer: false,
+    });
+    return { gate, diag };
+  }, [simNote, eligibilityMap.map, config, rotator]);
+
+  const activeProblemList = bulkPreview?.skipped.length
+    ? bulkPreview.skipped
+    : lastImportProblems;
+
+  return (
+    <div className="space-y-5">
+      {/* 1. MASTER SWITCH, AFFILIATE ID & PAGAR AMAN TRANSPARANSI */}
+      <div className="rounded-xl border border-orange-200/90 dark:border-orange-800/60 bg-orange-50/75 dark:bg-orange-950/20 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <label className="inline-flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={rotator.enabled}
+              onChange={(e) => updateRotator({ enabled: e.target.checked }, true)}
+              className="mt-0.5 rounded border-slate-300 dark:border-slate-700"
+            />
+            <span>
+              <span className="block text-sm font-display font-bold text-slate-900 dark:text-white">
+                {en
+                  ? 'Enable Smart Shopee Affiliate Rotator (No-API Light Mode)'
+                  : 'Aktifkan Rotasi Shopee Affiliate Cerdas (Mode Ringan Tanpa API)'}
+              </span>
+              <span className="block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                {en
+                  ? `${activeItemsCount} active (${fallbackGlobalCount} global fallback) · ${eligibilityMap.eligible}/${eligibilityMap.totalPublished} eligible (≥${SHOPEE_MIN_PUBLIC_WORDS} words), ${eligibilityMap.excluded} excluded, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} words.`
+                  : `${activeItemsCount} produk aktif (${fallbackGlobalCount} cadangan global) · ${eligibilityMap.eligible}/${eligibilityMap.totalPublished} artikel siap (≥${SHOPEE_MIN_PUBLIC_WORDS} kata), ${eligibilityMap.excluded} dikecualikan, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} kata.`}
+              </span>
+            </span>
+          </label>
+
+          <button
+            type="button"
+            onClick={handleResetPointer}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>{en ? 'Reset Rotation Pointer' : 'Reset Urutan Sesi'}</span>
+          </button>
+        </div>
+
+        {rotator.enabled && !rotator.affiliateId && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <p>
+              {en
+                ? 'Fill in your Shopee Affiliate ID below so plain shopee.co.id product URLs are automatically wrapped with an_redir tracking links.'
+                : 'Isi Shopee Affiliate ID Anda di bawah agar semua URL produk shopee.co.id biasa otomatis dibungkus menjadi tautan pelacakan an_redir.'}
+            </p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-orange-200/70 dark:border-orange-900/40">
+          <div className="md:col-span-5">
+            <label
+              htmlFor="shopee-affiliate-id-input"
+              className="block text-xs font-bold text-slate-900 dark:text-white mb-1"
+            >
+              {en ? 'Shopee Affiliate ID' : 'Shopee Affiliate ID (Wajib untuk Mode Ringan)'}
+            </label>
+            <input
+              id="shopee-affiliate-id-input"
+              type="text"
+              value={rotator.affiliateId}
+              onChange={(e) =>
+                updateRotator({ affiliateId: sanitizeShopeeAffiliateId(e.target.value) })
+              }
+              onBlur={() => updateRotator({}, true)}
+              placeholder="Contoh: 14354840000"
+              className="w-full px-3 py-2 text-xs font-mono font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            />
+          </div>
+
+          <div className="md:col-span-4">
+            <label
+              htmlFor="shopee-redir-host"
+              className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1"
+            >
+              {en ? 'Universal Link Domain (an_redir)' : 'Domain Universal Link (an_redir)'}
+            </label>
+            <select
+              id="shopee-redir-host"
+              value={rotator.redirHost}
+              onChange={(e) => updateRotator({ redirHost: e.target.value }, true)}
+              className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            >
+              {SHOPEE_REDIR_HOSTS.map((item) => (
+                <option key={item.host} value={item.host}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-3">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label
+                htmlFor="shopee-subid-prefix"
+                className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                {en ? 'Sub ID Prefix (+ Slug)' : 'Awalan sub_id (+ Slug)'}
+              </label>
+              {subIdPrefixInput !== autoDefaultSubIdPrefix && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubIdPrefixInput(autoDefaultSubIdPrefix);
+                    updateRotator({ subIdPrefix: autoDefaultSubIdPrefix }, true);
+                  }}
+                  className="text-[10px] font-semibold text-orange-700 dark:text-orange-300 hover:underline"
+                >
+                  {en ? 'Auto' : 'Otomatis'}
+                </button>
+              )}
+            </div>
+            <input
+              id="shopee-subid-prefix"
+              type="text"
+              value={subIdPrefixInput}
+              onChange={(e) => {
+                const live = sanitizeShopeeSubIdPrefixInput(e.target.value);
+                setSubIdPrefixInput(live);
+              }}
+              onBlur={() => {
+                const finalized = sanitizeShopeeSubIdPrefix(
+                  subIdPrefixInput,
+                  config.site.baseUrl
+                );
+                setSubIdPrefixInput(finalized);
+                updateRotator({ subIdPrefix: finalized }, true);
+              }}
+              placeholder={autoDefaultSubIdPrefix}
+              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            />
+            <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400 leading-snug">
+              {en
+                ? 'Shopee backend rule: letters A–Z / a–z only (no "_", "-", digits, or symbols).'
+                : 'Aturan backend Shopee: wajib huruf A–Z / a–z saja (tanpa "_", "-", angka, atau simbol).'}
+            </p>
+          </div>
+        </div>
+
+        {/* Format, Rotation & Placement Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div>
+            <label
+              htmlFor="shopee-display-mode"
+              className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1"
+            >
+              {en ? 'Snippet Format' : 'Format Tampilan Snippet'}
+            </label>
+            <select
+              id="shopee-display-mode"
+              value={rotator.displayMode}
+              onChange={(e) =>
+                updateRotator({ displayMode: e.target.value as ShopeeRotatorDisplayMode }, true)
+              }
+              className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            >
+              <option value="auto">
+                {en
+                  ? 'Auto (Card if image exists, else Link Callout)'
+                  : 'Otomatis (Kartu jika ada gambar, else Link Callout)'}
+              </option>
+              <option value="card">
+                {en ? 'Image + Desc Card (Link if empty)' : 'Kartu Gambar + Deskripsi (Link jika kosong)'}
+              </option>
+              <option value="link">
+                {en ? 'Link / Callout Strip Only' : 'Link / Callout Ringan Saja'}
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="shopee-rotation-order"
+              className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1"
+            >
+              {en ? 'Selection Mode (Score ≥ 65 / Fallback)' : 'Pemilihan Kandidat (Skor ≥ 65 / Fallback)'}
+            </label>
+            <select
+              id="shopee-rotation-order"
+              value={rotator.rotationOrder}
+              onChange={(e) =>
+                updateRotator({ rotationOrder: e.target.value as ShopeeRotatorOrder }, true)
+              }
+              className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            >
+              <option value="per-slug">
+                {en
+                  ? 'Deterministic per Slug (hashSlug % len) — Recommended'
+                  : 'Deterministik per Slug (hashSlug % len) — Disarankan'}
+              </option>
+              <option value="sequential">
+                {en ? 'Sequential among matched/fallback' : 'Berurutan di antara kandidat lolos'}
+              </option>
+              <option value="random">
+                {en ? 'Random among matched/fallback' : 'Acak di antara kandidat lolos'}
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="shopee-placement"
+              className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1"
+            >
+              {en ? 'Article Placement (32px Safe Gap)' : 'Posisi di Artikel (Jarak Aman 32px)'}
+            </label>
+            <select
+              id="shopee-placement"
+              value={rotator.placement}
+              onChange={(e) =>
+                updateRotator({ placement: e.target.value as ShopeeRotatorPlacement }, true)
+              }
+              className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+            >
+              <option value="bottom">
+                {en ? 'Bottom of Article (After Bottom Ad)' : 'Bawah Artikel (Jarak Aman 32px)'}
+              </option>
+              <option value="mid">
+                {en ? 'Mid-Article (Separate from AdSense)' : 'Tengah Artikel (Terpisah dari AdSense)'}
+              </option>
+              <option value="both">
+                {en ? 'Both (Link Callout Mid + Card Bottom)' : 'Keduanya (Link di Tengah + Kartu di Bawah)'}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        {/* Site-Wide Transparency Label & Auto-Fallback Options */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-3 border-t border-orange-200/70 dark:border-orange-900/40 items-end">
+          <div className="md:col-span-5 space-y-1.5">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rotator.showTransparencyLabel}
+                onChange={(e) =>
+                  updateRotator({ showTransparencyLabel: e.target.checked }, true)
+                }
+                className="rounded border-slate-300 dark:border-slate-700"
+              />
+              <span>
+                {en
+                  ? 'Show Site-Wide Transparency Label (SEO & AdSense)'
+                  : 'Tampilkan Label Transparansi Tingkat Situs (SEO & AdSense)'}
+              </span>
+            </label>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {en
+                ? 'Displays item label_badge if set, or falls back to the site default label below.'
+                : 'Menampilkan label_badge item bila diisi, atau memakai label bawaan di samping.'}
+            </p>
+          </div>
+
+          <div className="md:col-span-3">
+            <label
+              htmlFor="shopee-default-transparency-label"
+              className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1"
+            >
+              {en ? 'Default Transparency Label' : 'Label Transparansi Bawaan'}
+            </label>
+            <input
+              id="shopee-default-transparency-label"
+              type="text"
+              disabled={!rotator.showTransparencyLabel}
+              value={rotator.defaultTransparencyLabel}
+              onChange={(e) =>
+                updateRotator({ defaultTransparencyLabel: e.target.value })
+              }
+              onBlur={() => updateRotator({}, true)}
+              placeholder={en ? DEFAULT_SHOPEE_TRANSPARENCY_EN : DEFAULT_SHOPEE_TRANSPARENCY_ID}
+              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
+            />
+          </div>
+
+          <div className="md:col-span-4 space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rotator.autoMarkEmptyTagAsFallbackGlobal}
+                onChange={(e) =>
+                  updateRotator({ autoMarkEmptyTagAsFallbackGlobal: e.target.checked }, true)
+                }
+                className="rounded border-slate-300 dark:border-slate-700"
+              />
+              <span>
+                {en
+                  ? 'Auto-mark empty tag_target as Global Fallback'
+                  : 'Otomatis tandai item tanpa tag_target sebagai Cadangan Global'}
+              </span>
+            </label>
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rotator.stripTrackingQueryParams}
+                onChange={(e) =>
+                  updateRotator({ stripTrackingQueryParams: e.target.checked }, true)
+                }
+                className="rounded border-slate-300 dark:border-slate-700"
+              />
+              <span>
+                {en
+                  ? 'Strip sp_atk/xptdk/utm params'
+                  : 'Bersihkan parameter sampah (?sp_atk, ?xptdk, utm_*)'}
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. LIVE PREVIEW & SIMULATOR SKOR MATCHING (AMBANG >= 65) */}
+      <div className="rounded-xl border border-amber-200/90 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Eye className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0" />
+            <span className="text-xs font-bold text-slate-900 dark:text-white">
+              {en
+                ? 'Live Preview — Automatic an_redir Link & Weighted Matching (Threshold ≥ 65)'
+                : 'Pratinjau Langsung — Pembungkus an_redir & Simulasi Matching (Ambang ≥ 65 Poin)'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {rotator.items.length > 0 && (
+              <select
+                value={previewItem.id}
+                onChange={(e) => setPreviewItemId(e.target.value)}
+                aria-label={en ? 'Choose product to preview' : 'Pilih produk untuk pratinjau'}
+                className="px-2.5 py-1 text-[11px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 max-w-[220px]"
+              >
+                {rotator.items.slice(0, 50).map((it, idx) => (
+                  <option key={it.id} value={it.id}>
+                    #{idx + 1} {it.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              type="text"
+              value={previewSlug}
+              onChange={(e) => setPreviewSlug(e.target.value)}
+              placeholder="slug-artikel"
+              aria-label={en ? 'Sample article slug for sub_id' : 'Contoh slug artikel untuk sub_id'}
+              className="px-2.5 py-1 text-[11px] font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-44"
+            />
+          </div>
+        </div>
+
+        <ShopeeAffiliateCard
+          item={previewItem}
+          rotator={{
+            ...rotator,
+            affiliateId: rotator.affiliateId || '14354840000',
+          }}
+          noteSlug={previewSlug || 'contoh-artikel'}
+          placement={rotator.placement === 'mid' ? 'mid' : 'bottom'}
+          language={config.site.language}
+          previewMode
+        />
+
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/80 px-3 py-2 space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-slate-700 dark:text-slate-300">
+              {en ? 'Generated Affiliate URL:' : 'Hasil URL Affiliate Otomatis:'}
+            </span>
+            <span className="font-mono text-[10px] text-orange-700 dark:text-orange-300">
+              sub_id={previewBuiltUrl.subId}
+            </span>
+          </div>
+          <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-all">
+            {previewBuiltUrl.href}
+          </p>
+        </div>
+
+        {/* Simulasi Matching Berbobot pada Artikel Terbit */}
+        {publishedNotes.length > 0 && rotator.items.length > 0 && simNote && simEvaluation && (
+          <div className="rounded-lg border border-amber-300/75 dark:border-amber-800/60 bg-white/85 dark:bg-slate-950/75 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {en ? 'Test Matching on Published Article:' : 'Uji Skor Matching pada Artikel Terbit:'}
+                </span>
+              </span>
+              <select
+                value={simNote.slug}
+                onChange={(e) => setSimNoteSlug(e.target.value)}
+                className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 max-w-xs"
+              >
+                {publishedNotes.slice(0, 60).map((n) => (
+                  <option key={n.slug} value={n.slug}>
+                    {n.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="text-[11px] text-slate-700 dark:text-slate-300 flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                {en ? 'Gate Status:' : 'Status Gerbang:'}
+              </span>
+              {simEvaluation.gate.eligible ? (
+                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold">
+                  ✓ {en ? 'Eligible' : 'Lolos'} ({simEvaluation.gate.publicWordCount}{' '}
+                  {en ? 'words' : 'kata'})
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 font-semibold">
+                  ✕ {simEvaluation.gate.reason} ({simEvaluation.gate.publicWordCount}{' '}
+                  {en ? 'words' : 'kata'})
+                </span>
+              )}
+
+              {simEvaluation.gate.eligible && (
+                <>
+                  <span>·</span>
+                  <span>
+                    {simEvaluation.diag.mode === 'matched-pool' ? (
+                      <>
+                        <strong>{en ? 'Matched Pool' : 'Matched Pool ≥ 65'}</strong>:{' '}
+                        {simEvaluation.diag.selected?.title} ({en ? 'Top Score' : 'Skor'}:{' '}
+                        {simEvaluation.diag.topScore}/100,{' '}
+                        {simEvaluation.diag.matchedPool.length}{' '}
+                        {en ? 'qualified' : 'kandidat lolos'})
+                      </>
+                    ) : simEvaluation.diag.mode === 'fallback-global' ? (
+                      <>
+                        <strong>{en ? 'Fallback Global' : 'Cadangan Global'}</strong>:{' '}
+                        {simEvaluation.diag.selected?.title} (
+                        {simEvaluation.diag.fallbackCount} {en ? 'fallback items' : 'item cadangan'})
+                      </>
+                    ) : (
+                      <span className="text-slate-500">
+                        {en
+                          ? 'No item scored ≥ 65 and no is_fallback_global active (Fail-safe: hidden).'
+                          : 'Tidak ada item mencapai ≥ 65 poin dan belum ada Cadangan Global (Fail-safe: tidak tampil).'}
+                      </span>
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 3. IMPORT / PASTE MASSAL FORMAT PIPA (|) */}
+      <div className="rounded-xl border border-sky-200/90 dark:border-sky-800/60 bg-sky-50/80 dark:bg-sky-950/20 p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-sky-700 dark:text-sky-300 shrink-0" />
+              <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
+                {en
+                  ? 'Bulk Pipe (|) Import — Shopee Product Data Hub'
+                  : 'Import / Paste Massal Format Pipa (|) — Pusat Data Produk Shopee'}
+              </h4>
+            </div>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+              {en
+                ? '7 Columns: url_shopee (required: shopee.co.id / s.shopee.co.id / shope.ee) | judul (required) | deskripsi_singkat | url_gambar (optional, empty = Link Callout) | tag_target (comma-separated) | teks_cta (default: Check Price on Shopee) | label_badge (optional)'
+                : 'Urutan 7 Kolom: url_shopee (wajib: shopee.co.id / s.shopee.co.id / shope.ee) | judul (wajib) | deskripsi_singkat | url_gambar (opsional, kosong = Link Callout) | tag_target (pisah koma) | teks_cta (default: Cek Harga di Shopee) | label_badge (opsional)'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBulkInput(en ? SAMPLE_BULK_TEXT_EN : SAMPLE_BULK_TEXT_ID)}
+              className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-950 text-sky-800 dark:text-sky-200 hover:bg-sky-100/70"
+            >
+              {en ? 'Fill Pipe Sample' : 'Isi Contoh Format (|)'}
+            </button>
+            {rotator.items.length > 0 && (
+              <button
+                type="button"
+                onClick={handleCopyPoolAsPipe}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100"
+              >
+                <ClipboardCopy className="w-3 h-3" />
+                <span>
+                  {copiedPipe
+                    ? en
+                      ? 'Copied!'
+                      : 'Tersalin!'
+                    : en
+                    ? 'Export Pool as Pipe (|)'
+                    : 'Salin Daftar Format (|)'}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <ShopeeBookmarkletBuilder
+          en={en}
+          stripTrackingQueryParams={rotator.stripTrackingQueryParams}
+        />
+
+        <textarea
+          rows={5}
+          value={bulkInput}
+          onChange={(e) => setBulkInput(e.target.value)}
+          placeholder={
+            en
+              ? 'https://shopee.co.id/Product-i.123.456 | Product Title | Short 1-2 sentence description | https://...image.jpg | laptop, work | Check Price on Shopee | Editor Pick'
+              : 'https://shopee.co.id/Nama-Produk-i.123456.7890123 | Judul Produk | Deskripsi singkat 1-2 kalimat | https://...gambar.jpg | produktivitas, laptop | Cek Harga di Shopee | Pilihan'
+          }
+          className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+        />
+
+        {bulkPreview && (
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium">
+            <span className="text-emerald-700 dark:text-emerald-300">
+              ✓ {bulkPreview.items.length}{' '}
+              {en ? 'valid rows' : 'baris valid'} ({bulkPreview.autoWrappedCount}{' '}
+              {en ? 'auto-wrap an_redir' : 'auto-wrap an_redir'})
+            </span>
+            {bulkPreview.warnings.length > 0 && (
+              <span className="text-amber-700 dark:text-amber-300">
+                ⚠ {bulkPreview.warnings.length}{' '}
+                {en ? 'row notices' : 'catatan baris'}
+              </span>
+            )}
+            {bulkPreview.skipped.length > 0 && (
+              <span className="text-red-700 dark:text-red-300">
+                ✕ {bulkPreview.skipped.length}{' '}
+                {en ? 'problematic rows skipped' : 'baris bermasalah dilewati'}
+              </span>
+            )}
+          </div>
+        )}
+
+        {activeProblemList.length > 0 && (
+          <div className="rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50/80 dark:bg-red-950/35 p-3 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-red-800 dark:text-red-200">
+                {en
+                  ? `Problematic Rows (${activeProblemList.length}):`
+                  : `Daftar Peringatan Baris Bermasalah (${activeProblemList.length}):`}
+              </span>
+              {!bulkPreview && lastImportProblems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLastImportProblems([])}
+                  className="text-[10px] font-semibold text-red-700 dark:text-red-300 underline"
+                >
+                  {en ? 'Dismiss' : 'Tutup'}
+                </button>
+              )}
+            </div>
+            <ul className="max-h-32 overflow-y-auto space-y-1 text-[11px] text-red-700 dark:text-red-300 font-mono">
+              {activeProblemList.map((prob, pIdx) => (
+                <li key={`${prob.line}-${pIdx}`}>
+                  Baris {prob.line}: {prob.reason} — <span className="opacity-75">{prob.raw}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!bulkPreview || bulkPreview.items.length === 0}
+              onClick={() => handleBulkImport('append')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-40"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{en ? 'Append to Product Pool' : 'Tambahkan ke Daftar Produk'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!bulkPreview || bulkPreview.items.length === 0}
+              onClick={() => handleBulkImport('replace')}
+              className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40"
+            >
+              {en ? 'Replace Entire Pool' : 'Ganti Semua Daftar'}
+            </button>
+          </div>
+
+          {bulkFeedback && (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{bulkFeedback}</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* 4. DAFTAR ITEM PRODUK SHOPEE DI POOL */}
+      <div className="rounded-xl border border-teal-200/90 dark:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/20 p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShoppingBag className="w-4 h-4 text-teal-700 dark:text-teal-300 shrink-0" />
+            <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
+              {en
+                ? `Shopee Product Pool (${rotator.items.length}/300)`
+                : `Pusat Data Produk Shopee (${rotator.items.length}/300)`}
+            </h4>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={itemSearch}
+                onChange={(e) => setItemSearch(e.target.value)}
+                placeholder={en ? 'Filter products or tags...' : 'Cari judul, URL, atau tag...'}
+                className="pl-8 pr-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-48"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleAddSingleBlankItem}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-950 text-teal-800 dark:text-teal-200 hover:bg-teal-100/70"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{en ? 'Add Item' : 'Tambah Satuan'}</span>
+            </button>
+
+            {rotator.items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => updateRotator({ items: [] }, true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900 bg-white dark:bg-slate-950 text-red-700 dark:text-red-300 hover:bg-red-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{en ? 'Clear All' : 'Kosongkan'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {rotator.items.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+            {en
+              ? 'No Shopee products yet. Use Bulk Pipe Import above or click "Add Item" to start.'
+              : 'Belum ada produk Shopee. Gunakan Import Format Pipa (|) di atas atau klik "Tambah Satuan".'}
+          </p>
+        ) : (
+          <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+            {filteredItems.map((item, idx) => {
+              const urlInfo = analyzeShopeeUrl(
+                item.productUrl,
+                rotator.stripTrackingQueryParams
+              );
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-3.5 space-y-2.5 bg-white dark:bg-slate-950 ${
+                    item.enabled
+                      ? 'border-slate-200 dark:border-slate-800'
+                      : 'border-slate-200/70 dark:border-slate-800/60 opacity-65'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={item.enabled}
+                          onChange={(e) =>
+                            handleUpdateItem(item.id, { enabled: e.target.checked }, true)
+                          }
+                          className="rounded border-slate-300 dark:border-slate-700"
+                        />
+                        <span>#{idx + 1}</span>
+                      </label>
+
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          urlInfo.canWrapAnRedir
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : urlInfo.kind === 'shortlink'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                        }`}
+                      >
+                        <Link2 className="w-3 h-3" />
+                        <span>
+                          {urlInfo.canWrapAnRedir
+                            ? 'Auto an_redir'
+                            : urlInfo.kind === 'shortlink'
+                            ? 'Shortlink'
+                            : en
+                            ? 'Invalid Domain'
+                            : 'Domain Non-Shopee'}
+                        </span>
+                      </span>
+
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(item.isFallbackGlobal)}
+                          onChange={(e) =>
+                            handleUpdateItem(
+                              item.id,
+                              { isFallbackGlobal: e.target.checked },
+                              true
+                            )
+                          }
+                          className="rounded border-slate-300 dark:border-slate-700"
+                        />
+                        <span>
+                          {en ? 'Global Fallback (is_fallback_global)' : 'Cadangan Global'}
+                        </span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewItemId(item.id)}
+                        className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:underline"
+                      >
+                        {en ? 'Preview' : 'Pratinjau'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteItem(item.id)}
+                        aria-label={en ? 'Delete product' : 'Hapus produk'}
+                        className="p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                    <div className="md:col-span-6">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en ? 'Shopee URL (url_shopee)' : 'URL Shopee (url_shopee)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.productUrl}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, { productUrl: e.target.value })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="md:col-span-6">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en ? 'Product Title (judul)' : 'Judul Produk (judul)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.title}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, { title: e.target.value })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="md:col-span-6">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en ? 'Short Description (deskripsi_singkat)' : 'Deskripsi Singkat (1–2 kalimat)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.description}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, { description: e.target.value })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        placeholder={en ? '1-2 concise sentences...' : 'Deskripsi singkat 1-2 kalimat...'}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="md:col-span-6">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en
+                          ? 'Image URL (url_gambar — blank = Link Callout)'
+                          : 'URL Gambar (kosong = Link / Callout Ringan)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.imageUrl}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, { imageUrl: e.target.value })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        placeholder="https://..."
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="md:col-span-5">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en ? 'Target Tags (tag_target)' : 'Tag Target (pisah koma)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.targetTags.join(', ')}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, {
+                            targetTags: normalizeTagList(e.target.value),
+                          })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        placeholder="produktivitas, laptop, kerja"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="md:col-span-4">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en ? 'CTA Label (teks_cta)' : 'Teks CTA (teks_cta)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.ctaLabel}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, { ctaLabel: e.target.value })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        placeholder={en ? DEFAULT_SHOPEE_CTA_EN : DEFAULT_SHOPEE_CTA_ID}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                    <div className="md:col-span-3">
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        {en ? 'Transparency Label (label_badge)' : 'Label Badge (kosong = global)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={item.badge || ''}
+                        onChange={(e) =>
+                          handleUpdateItem(item.id, { badge: e.target.value })
+                        }
+                        onBlur={() => updateRotator({}, true)}
+                        placeholder={rotator.defaultTransparencyLabel}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 5. PENGECUALIAN ARTIKEL & TAG (OPT-OUT) */}
+      <div className="rounded-xl border border-rose-200/90 dark:border-rose-800/60 bg-rose-50/75 dark:bg-rose-950/20 p-5 space-y-4">
+        <div className="flex items-start gap-2.5">
+          <Ban className="w-4 h-4 text-rose-700 dark:text-rose-300 shrink-0 mt-0.5" />
+          <div>
+            <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
+              {en
+                ? 'Fast Opt-Out Gate & Exclusions (Published ≥ 300 Words Only)'
+                : 'Gerbang Awal Cepat & Pengecualian Artikel (Hanya Published ≥ 300 Kata)'}
+            </h4>
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+              {en
+                ? `Drafts, articles below ${SHOPEE_MIN_PUBLIC_WORDS} public words, locked/widget-only posts, excluded tags, and opted-out articles return null before scoring.`
+                : `Draft, artikel < ${SHOPEE_MIN_PUBLIC_WORDS} kata, artikel yang hanya berisi blok terkunci/widget, tag pengecualian global, dan artikel bertanda "Kecualikan dari rotasi Shopee Affiliate" otomatis dilewati sebelum memproses produk.`}
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="shopee-excluded-tags"
+            className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1"
+          >
+            {en
+              ? 'Global Excluded Tags (comma-separated)'
+              : 'Tag Pengecualian Global (pisahkan dengan koma)'}
+          </label>
+          <input
+            id="shopee-excluded-tags"
+            type="text"
+            value={excludedTagsInput}
+            onChange={(e) => setExcludedTagsInput(e.target.value)}
+            onBlur={() => {
+              const parsedTags = normalizeTagList(excludedTagsInput);
+              setExcludedTagsInput(parsedTags.join(', '));
+              updateRotator({ excludedTags: parsedTags }, true);
+            }}
+            placeholder="kebijakan, edukasi-anak, opini-sensitif"
+            className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              {en
+                ? `Exclude Specific Published Articles (${rotator.excludedSlugs.length} excluded)`
+                : `Kecualikan Artikel Terbit Tertentu (${rotator.excludedSlugs.length} dikecualikan)`}
+            </span>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={articleSearch}
+                onChange={(e) => setArticleSearch(e.target.value)}
+                placeholder={en ? 'Search article title or slug...' : 'Cari judul atau slug artikel...'}
+                className="pl-8 pr-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 w-56"
+              />
+            </div>
+          </div>
+
+          {publishedNotes.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {en ? 'No published articles yet.' : 'Belum ada artikel yang terbit.'}
+            </p>
+          ) : (
+            <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y divide-slate-100 dark:divide-slate-800/80">
+              {filteredPublishedNotes.map((n) => {
+                const isExcludedSlug = rotator.excludedSlugs.includes(n.slug.toLowerCase());
+                const gate = eligibilityMap.map.get(n.slug);
+                const statusBadge = isExcludedSlug
+                  ? en
+                    ? 'Excluded Slug'
+                    : 'Dikecualikan'
+                  : gate?.reason === 'article-override-hide'
+                  ? en
+                    ? 'Editor Opt-Out'
+                    : 'Opt-Out Editor'
+                  : gate?.reason === 'excluded-tag'
+                  ? en
+                    ? 'Excluded Tag'
+                    : 'Tag Pengecualian'
+                  : gate?.reason === 'below-min-words'
+                  ? `< ${SHOPEE_MIN_PUBLIC_WORDS} ${en ? 'words' : 'kata'} (${gate.publicWordCount})`
+                  : `${en ? 'Eligible' : 'Siap'} (${gate?.publicWordCount ?? 0} ${en ? 'w' : 'kata'})`;
+
+                const isBlocked =
+                  isExcludedSlug ||
+                  gate?.reason === 'article-override-hide' ||
+                  gate?.reason === 'excluded-tag' ||
+                  gate?.reason === 'below-min-words';
+
+                return (
+                  <label
+                    key={n.slug}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/60"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isExcludedSlug}
+                        onChange={() => toggleExcludedSlug(n.slug)}
+                        className="rounded border-slate-300 dark:border-slate-700 shrink-0"
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {n.title}
+                        </span>
+                        <span className="block text-[10px] font-mono text-slate-500 truncate">
+                          /{n.slug}
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 tabular-nums ${
+                        isBlocked
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      }`}
+                    >
+                      {statusBadge}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

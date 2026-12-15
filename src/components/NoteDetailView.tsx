@@ -30,6 +30,11 @@ import {
   isPlainSpaClick,
 } from '../lib/seo';
 import { buildArticleSocialCopy } from '../lib/socialSeoCopy';
+import {
+  isArticleEligibleForShopeeRotator,
+  normalizeShopeeRotatorConfig,
+  selectShopeeProductForPlacement,
+} from '../lib/shopeeAffiliate';
 import type { DevLogConfig, Note, SiteLanguage } from '../types/note';
 import { AdSenseSlot } from './AdSenseSlot';
 import { ArticleCommentsSection } from './ArticleCommentsSection';
@@ -40,6 +45,7 @@ import { InlineRelatedNotesBox } from './InlineRelatedNotesBox';
 import { InteractiveWidgetCard } from './InteractiveWidgetCard';
 import { LockedBlockCard } from './LockedBlockCard';
 import { ShareBar } from './ShareBar';
+import { ShopeeAffiliateCard } from './ShopeeAffiliateCard';
 
 interface NoteDetailViewProps {
   config: DevLogConfig;
@@ -247,6 +253,45 @@ export function NoteDetailView({
     [config, note]
   );
 
+  const shopeeRotator = useMemo(
+    () => normalizeShopeeRotatorConfig(config.site.shopeeRotator, config.site.baseUrl),
+    [config.site.shopeeRotator, config.site.baseUrl]
+  );
+
+  const shopeeEligibility = useMemo(
+    () => isArticleEligibleForShopeeRotator(config, note),
+    [config, note]
+  );
+
+  const wantShopeeMid =
+    shopeeEligibility.eligible &&
+    (shopeeRotator.placement === 'mid' || shopeeRotator.placement === 'both');
+  const wantShopeeBottom =
+    shopeeEligibility.eligible &&
+    (shopeeRotator.placement === 'bottom' || shopeeRotator.placement === 'both');
+
+  const { midShopeeItem, bottomShopeeItem } = useMemo(() => {
+    if (!shopeeEligibility.eligible) {
+      return { midShopeeItem: null, bottomShopeeItem: null };
+    }
+    const mid = wantShopeeMid
+      ? selectShopeeProductForPlacement(shopeeRotator, note, { placement: 'mid' })
+      : null;
+    const bottom = wantShopeeBottom
+      ? selectShopeeProductForPlacement(shopeeRotator, note, {
+          placement: 'bottom',
+          excludeItemId: mid?.id,
+        })
+      : null;
+    return { midShopeeItem: mid, bottomShopeeItem: bottom };
+  }, [
+    shopeeEligibility.eligible,
+    wantShopeeMid,
+    wantShopeeBottom,
+    note,
+    shopeeRotator,
+  ]);
+
   const {
     renderedSegments,
     articleBodyTocItems,
@@ -391,6 +436,32 @@ export function NoteDetailView({
     inlineRelatedNotes.length,
     articleVisibility.related,
   ]);
+
+  const midShopeeTarget = useMemo(() => {
+    if (!wantShopeeMid || !midShopeeItem) return null;
+    for (let sIdx = 0; sIdx < renderedSegments.length; sIdx++) {
+      const item = renderedSegments[sIdx];
+      if (item.chunks && item.chunks.length >= 2) {
+        const safeChunkIdx = item.chunks.findIndex(
+          (chunk, cIdx) => !chunk.insertAfter && cIdx < item.chunks!.length - 1
+        );
+        if (safeChunkIdx >= 0) {
+          return { segIdx: sIdx, chunkIdx: safeChunkIdx };
+        }
+      }
+      if (
+        renderedSegments.length >= 2 &&
+        sIdx < renderedSegments.length - 1 &&
+        !item.insertAfterType
+      ) {
+        return { segIdx: sIdx, chunkIdx: -1 };
+      }
+    }
+    if (shopeeRotator.placement === 'mid' && renderedSegments.length > 0) {
+      return { segIdx: renderedSegments.length - 1, chunkIdx: -1 };
+    }
+    return null;
+  }, [wantShopeeMid, midShopeeItem, renderedSegments, shopeeRotator.placement]);
 
   const relatedNotes = useMemo(() => {
     if (!hasInlineRelatedBox || inlineRelatedNotes.length === 0) {
@@ -758,6 +829,20 @@ export function NoteDetailView({
                                 isPublished={note.status === 'published'}
                               />
                             )}
+                            {midShopeeItem &&
+                              midShopeeTarget?.segIdx === idx &&
+                              midShopeeTarget?.chunkIdx === chunkIdx && (
+                                <ShopeeAffiliateCard
+                                  item={midShopeeItem}
+                                  rotator={shopeeRotator}
+                                  noteSlug={note.slug}
+                                  placement="mid"
+                                  variantOverride={
+                                    shopeeRotator.placement === 'both' ? 'link' : undefined
+                                  }
+                                  language={config.site.language}
+                                />
+                              )}
                           </div>
                         ))}
                       </div>
@@ -785,6 +870,20 @@ export function NoteDetailView({
                           isPublished={note.status === 'published'}
                         />
                       )}
+                      {midShopeeItem &&
+                        midShopeeTarget?.segIdx === idx &&
+                        midShopeeTarget?.chunkIdx === -1 && (
+                          <ShopeeAffiliateCard
+                            item={midShopeeItem}
+                            rotator={shopeeRotator}
+                            noteSlug={note.slug}
+                            placement="mid"
+                            variantOverride={
+                              shopeeRotator.placement === 'both' ? 'link' : undefined
+                            }
+                            language={config.site.language}
+                          />
+                        )}
                     </div>
                   );
                 })}
@@ -797,6 +896,16 @@ export function NoteDetailView({
                 noteSlug={note.slug}
                 isPublished={note.status === 'published'}
               />
+
+              {bottomShopeeItem && (
+                <ShopeeAffiliateCard
+                  item={bottomShopeeItem}
+                  rotator={shopeeRotator}
+                  noteSlug={note.slug}
+                  placement="bottom"
+                  language={config.site.language}
+                />
+              )}
             </div>
           </div>
         ) : (
@@ -871,6 +980,20 @@ export function NoteDetailView({
                               isPublished={note.status === 'published'}
                             />
                           )}
+                          {midShopeeItem &&
+                            midShopeeTarget?.segIdx === idx &&
+                            midShopeeTarget?.chunkIdx === chunkIdx && (
+                              <ShopeeAffiliateCard
+                                item={midShopeeItem}
+                                rotator={shopeeRotator}
+                                noteSlug={note.slug}
+                                placement="mid"
+                                variantOverride={
+                                  shopeeRotator.placement === 'both' ? 'link' : undefined
+                                }
+                                language={config.site.language}
+                              />
+                            )}
                         </div>
                       ))}
                     </div>
@@ -898,6 +1021,20 @@ export function NoteDetailView({
                         isPublished={note.status === 'published'}
                       />
                     )}
+                    {midShopeeItem &&
+                      midShopeeTarget?.segIdx === idx &&
+                      midShopeeTarget?.chunkIdx === -1 && (
+                        <ShopeeAffiliateCard
+                          item={midShopeeItem}
+                          rotator={shopeeRotator}
+                          noteSlug={note.slug}
+                          placement="mid"
+                          variantOverride={
+                            shopeeRotator.placement === 'both' ? 'link' : undefined
+                          }
+                          language={config.site.language}
+                        />
+                      )}
                   </div>
                 );
               })}
@@ -910,6 +1047,16 @@ export function NoteDetailView({
               noteSlug={note.slug}
               isPublished={note.status === 'published'}
             />
+
+            {bottomShopeeItem && (
+              <ShopeeAffiliateCard
+                item={bottomShopeeItem}
+                rotator={shopeeRotator}
+                noteSlug={note.slug}
+                placement="bottom"
+                language={config.site.language}
+              />
+            )}
           </>
         )}
       </article>

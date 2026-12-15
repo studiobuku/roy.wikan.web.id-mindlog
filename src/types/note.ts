@@ -10,6 +10,7 @@ export interface ArticleFeatureVisibility {
   comments?: VisibilityRuleMode;
   toc?: VisibilityRuleMode;
   related?: VisibilityRuleMode;
+  affiliate?: VisibilityRuleMode;
 }
 
 export type SiteLanguage = 'id-ID' | 'en-US';
@@ -92,6 +93,41 @@ export interface BannerRotatorConfig {
   rotationOrder: BannerRotatorOrder;
   afterDisappear: BannerRotatorAfterDisappear;
   slots: BannerRotatorSlot[];
+}
+
+export type ShopeeRotatorOrder = 'sequential' | 'random' | 'per-slug';
+export type ShopeeRotatorPlacement = 'bottom' | 'mid' | 'both';
+export type ShopeeRotatorDisplayMode = 'auto' | 'card' | 'link';
+
+export interface ShopeeProductItem {
+  id: string;
+  enabled: boolean;
+  productUrl: string;
+  title: string;
+  description: string;
+  imageUrl: string;
+  targetTags: string[];
+  ctaLabel: string;
+  badge?: string;
+  isFallbackGlobal?: boolean;
+}
+
+export interface ShopeeRotatorConfig {
+  enabled: boolean;
+  affiliateId: string;
+  redirHost: string;
+  subIdPrefix: string;
+  rotationOrder: ShopeeRotatorOrder;
+  placement: ShopeeRotatorPlacement;
+  displayMode: ShopeeRotatorDisplayMode;
+  showTransparencyLabel: boolean;
+  defaultTransparencyLabel: string;
+  autoMarkEmptyTagAsFallbackGlobal: boolean;
+  fallbackToAllWhenNoTagMatch: boolean;
+  stripTrackingQueryParams: boolean;
+  excludedSlugs: string[];
+  excludedTags: string[];
+  items: ShopeeProductItem[];
 }
 
 export type HeroStyleId =
@@ -377,6 +413,7 @@ export interface DevLogConfig {
     tagDescriptions?: Record<string, string>;
     tagArchiveForceShow?: string[];
     bannerRotator: BannerRotatorConfig;
+    shopeeRotator?: ShopeeRotatorConfig;
     customSnippets?: CustomSnippetsConfig;
   };
   github: {

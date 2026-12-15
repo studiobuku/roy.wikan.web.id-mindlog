@@ -22,6 +22,10 @@ import {
   normalizeBannerRotatorConfig,
 } from './bannerRotator';
 import {
+  createDefaultShopeeRotatorConfig,
+  normalizeShopeeRotatorConfig,
+} from './shopeeAffiliate';
+import {
   createDefaultHeroArticleAdConfig,
   createDefaultManualAdsConfig,
   normalizeHeroArticleAdConfig,
@@ -188,6 +192,7 @@ const DEFAULT_CONFIG: DevLogConfig = {
     tagDescriptions: {},
     tagArchiveForceShow: [],
     bannerRotator: createDefaultBannerRotatorConfig(false),
+    shopeeRotator: createDefaultShopeeRotatorConfig(),
     customSnippets: createDefaultCustomSnippetsConfig(),
   },
   github: {
@@ -656,6 +661,37 @@ export function getRuntimeConfig(): DevLogConfig {
           globalCfg.site?.bannerRotator,
         isEn
       ),
+      shopeeRotator: (() => {
+        const rawBaseUrl = String(
+          overrideCfg.site?.baseUrl ??
+            remoteCacheCfg.site?.baseUrl ??
+            globalCfg.site?.baseUrl ??
+            DEFAULT_CONFIG.site.baseUrl ??
+            ''
+        )
+          .trim()
+          .replace(/\/+$/, '');
+        let inferredBaseUrl = rawBaseUrl;
+        if (!inferredBaseUrl && typeof window !== 'undefined') {
+          const pathname = window.location.pathname;
+          const segments = pathname.split('/').filter(Boolean);
+          if (
+            window.location.hostname.endsWith('github.io') &&
+            segments.length > 0 &&
+            segments[0] !== 'note'
+          ) {
+            inferredBaseUrl = `${window.location.origin}/${segments[0]}`;
+          } else {
+            inferredBaseUrl = window.location.origin;
+          }
+        }
+        return normalizeShopeeRotatorConfig(
+          overrideCfg.site?.shopeeRotator ??
+            remoteCacheCfg.site?.shopeeRotator ??
+            globalCfg.site?.shopeeRotator,
+          inferredBaseUrl
+        );
+      })(),
       customSnippets: normalizeCustomSnippetsConfig(
         overrideCfg.site?.customSnippets ??
           remoteCacheCfg.site?.customSnippets ??
@@ -924,6 +960,9 @@ export function exportConfigJsContent(cfg: DevLogConfig): string {
           }
         : {}),
       bannerRotator: cfg.site.bannerRotator,
+      ...(cfg.site.shopeeRotator
+        ? { shopeeRotator: normalizeShopeeRotatorConfig(cfg.site.shopeeRotator, cfg.site.baseUrl) }
+        : {}),
       ...(cfg.site.customSnippets &&
       (cfg.site.customSnippets.enabled ||
         cfg.site.customSnippets.headHtml.trim() ||

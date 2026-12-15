@@ -685,10 +685,12 @@ function normalizeArticleVisibilityWorker(raw) {
   const comments = normalizeVisibilityModeWorker(raw.comments);
   const toc = normalizeVisibilityModeWorker(raw.toc);
   const related = normalizeVisibilityModeWorker(raw.related);
+  const affiliate = normalizeVisibilityModeWorker(raw.affiliate);
   const out = {};
   if (comments !== 'inherit') out.comments = comments;
   if (toc !== 'inherit') out.toc = toc;
   if (related !== 'inherit') out.related = related;
+  if (affiliate !== 'inherit') out.affiliate = affiliate;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -771,6 +773,7 @@ function resolveArticleVisibilityWorker(site, commentsCfg, noteOrRow) {
     comments: resolveFeature('comments', safeComments.enabled !== false),
     toc: resolveFeature('toc', safeSite.showArticleToc !== false),
     related: resolveFeature('related', safeSite.showInlineRelated !== false),
+    affiliate: resolveFeature('affiliate', Boolean(safeSite.shopeeRotator?.enabled)),
   };
 }
 
@@ -1171,6 +1174,157 @@ function sanitizeBannerRotatorPayload(raw) {
   };
 }
 
+function sanitizeShopeeRotatorPayload(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const str = (val, maxLen) => String(val ?? '').slice(0, maxLen);
+  const safeShopeeUrl = (val, maxLen = 900) => {
+    const s = str(val, maxLen).trim();
+    if (!s || !/^https?:\/\//i.test(s)) return '';
+    try {
+      const parsed = new URL(s);
+      const h = parsed.hostname.toLowerCase();
+      const ok =
+        h === 'shopee.co.id' ||
+        h.endsWith('.shopee.co.id') ||
+        h === 's.shopee.co.id' ||
+        h === 'shope.ee' ||
+        h === 'www.shope.ee' ||
+        /^(?:[a-z0-9-]+\.)*shopee\.(?:sg|com\.my|co\.th|vn|ph)$/i.test(h);
+      return ok ? parsed.toString() : '';
+    } catch {
+      return '';
+    }
+  };
+  const safeImgUrl = (val) => {
+    const s = str(val, 900).trim();
+    if (!s) return '';
+    return /^(https?:\/\/|\/)/i.test(s) && !s.startsWith('//') ? s : '';
+  };
+
+  const allowedHosts = new Set([
+    's.shopee.co.id',
+    's.shopee.sg',
+    's.shopee.com.my',
+    's.shopee.co.th',
+    's.shopee.vn',
+    's.shopee.ph',
+  ]);
+  const rawHost = str(raw.redirHost, 64)
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/+.*$/, '');
+  const redirHost = allowedHosts.has(rawHost) ? rawHost : 's.shopee.co.id';
+
+  const affiliateId = str(raw.affiliateId, 48)
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+  const rawSubIdPrefix = str(raw.subIdPrefix, 80)
+    .trim()
+    .replace(/[^A-Za-z]/g, '');
+  const subIdPrefix = rawSubIdPrefix.toLowerCase() === 'blog' ? '' : rawSubIdPrefix;
+
+  const rotationOrder =
+    raw.rotationOrder === 'sequential' || raw.rotationOrder === 'random'
+      ? raw.rotationOrder
+      : 'per-slug';
+  const placement =
+    raw.placement === 'mid' || raw.placement === 'both' ? raw.placement : 'bottom';
+  const displayMode =
+    raw.displayMode === 'card' || raw.displayMode === 'link' ? raw.displayMode : 'auto';
+  const autoMarkEmptyTagAsFallbackGlobal = raw.autoMarkEmptyTagAsFallbackGlobal !== false;
+
+  const normalizeTags = (arr, limit) => {
+    const list = Array.isArray(arr) ? arr : [];
+    const seen = new Set();
+    const out = [];
+    for (const item of list) {
+      const k = str(item, 64).trim().replace(/^#+/, '').toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(k);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+
+  const excludedSlugs = (() => {
+    const list = Array.isArray(raw.excludedSlugs) ? raw.excludedSlugs : [];
+    const seen = new Set();
+    const out = [];
+    for (const item of list) {
+      const k = str(item, 140)
+        .trim()
+        .toLowerCase()
+        .replace(/^\/+note\//, '')
+        .replace(/^\/+|\/+$/g, '');
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(k);
+      if (out.length >= 300) break;
+    }
+    return out;
+  })();
+
+  const rawItems = Array.isArray(raw.items) ? raw.items.slice(0, 300) : [];
+  const items = [];
+  for (let i = 0; i < rawItems.length; i++) {
+    const it = rawItems[i];
+    if (!it || typeof it !== 'object') continue;
+    const productUrl = safeShopeeUrl(it.productUrl, 900);
+    if (!productUrl) continue;
+    const id =
+      str(it.id, 48)
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '') || `shp-${i + 1}`;
+    const title = str(it.title, 140).trim();
+    if (!title) continue;
+    const description = str(it.description, 280).trim();
+    const imageUrl = safeImgUrl(it.imageUrl);
+    const targetTags = normalizeTags(it.targetTags, 25);
+    const ctaLabel = str(it.ctaLabel, 40).trim() || 'Cek Harga di Shopee';
+    const badge = str(it.badge, 32).trim();
+    const isFallbackGlobal =
+      typeof it.isFallbackGlobal === 'boolean'
+        ? it.isFallbackGlobal
+        : autoMarkEmptyTagAsFallbackGlobal && targetTags.length === 0;
+    items.push({
+      id,
+      enabled: it.enabled !== false,
+      productUrl,
+      title,
+      description,
+      imageUrl,
+      targetTags,
+      ctaLabel,
+      ...(badge ? { badge } : {}),
+      isFallbackGlobal,
+    });
+  }
+
+  return {
+    enabled: Boolean(raw.enabled),
+    affiliateId,
+    redirHost,
+    subIdPrefix,
+    rotationOrder,
+    placement,
+    displayMode,
+    showTransparencyLabel: raw.showTransparencyLabel !== false,
+    defaultTransparencyLabel:
+      str(raw.defaultTransparencyLabel, 40).trim() || 'Tautan Afiliasi',
+    autoMarkEmptyTagAsFallbackGlobal,
+    fallbackToAllWhenNoTagMatch: Boolean(raw.fallbackToAllWhenNoTagMatch),
+    stripTrackingQueryParams: raw.stripTrackingQueryParams !== false,
+    excludedSlugs,
+    excludedTags:
+      raw.excludedTags !== undefined
+        ? normalizeTags(raw.excludedTags, 150)
+        : ['kebijakan', 'edukasi-anak', 'opini-sensitif'],
+    items,
+  };
+}
+
 const DEFAULT_COMMENTS_CONFIG = {
   enabled: true,
   moderationMode: 'strict-pending',
@@ -1393,6 +1547,10 @@ function sanitizeSiteConfigPayload(raw, existing = {}) {
   if ('bannerRotator' in srcSite) {
     const cleanRotator = sanitizeBannerRotatorPayload(srcSite.bannerRotator);
     if (cleanRotator) site.bannerRotator = cleanRotator;
+  }
+  if ('shopeeRotator' in srcSite) {
+    const cleanShopee = sanitizeShopeeRotatorPayload(srcSite.shopeeRotator);
+    if (cleanShopee) site.shopeeRotator = cleanShopee;
   }
   if ('customSnippets' in srcSite && srcSite.customSnippets && typeof srcSite.customSnippets === 'object') {
     const cs = srcSite.customSnippets;

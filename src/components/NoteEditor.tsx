@@ -189,6 +189,9 @@ export function NoteEditor({
   const [visibilityRelated, setVisibilityRelated] = useState<VisibilityRuleMode>(
     initialNote?.visibility?.related || 'inherit'
   );
+  const [visibilityAffiliate, setVisibilityAffiliate] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.affiliate || 'inherit'
+  );
   const [autoGenerateHeroCover, setAutoGenerateHeroCover] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     try {
@@ -1151,6 +1154,7 @@ export function NoteEditor({
         comments: visibilityComments,
         toc: visibilityToc,
         related: visibilityRelated,
+        affiliate: visibilityAffiliate,
       });
 
       const notePayload: Note = {
@@ -1746,13 +1750,13 @@ export function NoteEditor({
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {en
-                ? 'Control Comments, Table of Contents, and In-Body "Read Also" for this post alone.'
-                : 'Atur tampilan Komentar, Daftar Isi (TOC), dan blok "Baca Juga" khusus untuk artikel ini.'}
+                ? 'Control Comments, Table of Contents, In-Body "Read Also", and Shopee Affiliate rotation for this post alone.'
+                : 'Atur tampilan Komentar, Daftar Isi (TOC), blok "Baca Juga", dan rotasi Shopee Affiliate khusus untuk artikel ini.'}
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           {(
             [
               {
@@ -1775,6 +1779,13 @@ export function NoteEditor({
                 value: visibilityRelated,
                 setter: setVisibilityRelated,
                 inherited: inheritedVisibility.details.related,
+              },
+              {
+                key: 'affiliate' as const,
+                label: 'Shopee Affiliate',
+                value: visibilityAffiliate,
+                setter: setVisibilityAffiliate,
+                inherited: inheritedVisibility.details.affiliate,
               },
             ] as const
           ).map((item) => {
@@ -1812,7 +1823,15 @@ export function NoteEditor({
                     {en ? 'Follow Tag / Global' : 'Ikuti Tag / Global'}
                   </option>
                   <option value="show">{en ? 'Show' : 'Tampilkan'}</option>
-                  <option value="hide">{en ? 'Hide' : 'Sembunyikan'}</option>
+                  <option value="hide">
+                    {item.key === 'affiliate'
+                      ? en
+                        ? 'Exclude from Shopee rotation'
+                        : 'Kecualikan dari rotasi Shopee Affiliate'
+                      : en
+                      ? 'Hide'
+                      : 'Sembunyikan'}
+                  </option>
                 </select>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {item.value === 'inherit'
@@ -1823,6 +1842,10 @@ export function NoteEditor({
                     ? en
                       ? 'Forced visible on this article'
                       : 'Dipaksa tampil di artikel ini'
+                    : item.key === 'affiliate'
+                    ? en
+                      ? 'Excluded from Shopee Affiliate rotation'
+                      : 'Dikecualikan dari rotasi Shopee Affiliate'
                     : en
                     ? 'Forced hidden on this article'
                     : 'Dipaksa tersembunyi di artikel ini'}

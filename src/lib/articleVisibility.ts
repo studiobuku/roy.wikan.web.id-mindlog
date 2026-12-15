@@ -6,7 +6,7 @@ import type {
   VisibilityRuleMode,
 } from '../types/note';
 
-export type VisibilityFeatureKey = 'comments' | 'toc' | 'related';
+export type VisibilityFeatureKey = 'comments' | 'toc' | 'related' | 'affiliate';
 
 export interface FeatureVisibilityDetail {
   enabled: boolean;
@@ -18,10 +18,12 @@ export interface ResolvedArticleVisibility {
   comments: boolean;
   toc: boolean;
   related: boolean;
+  affiliate: boolean;
   details: {
     comments: FeatureVisibilityDetail;
     toc: FeatureVisibilityDetail;
     related: FeatureVisibilityDetail;
+    affiliate: FeatureVisibilityDetail;
   };
 }
 
@@ -44,11 +46,13 @@ export function normalizeArticleVisibility(raw: unknown): ArticleFeatureVisibili
   const comments = normalizeVisibilityMode(src.comments);
   const toc = normalizeVisibilityMode(src.toc);
   const related = normalizeVisibilityMode(src.related);
+  const affiliate = normalizeVisibilityMode(src.affiliate);
 
   const out: ArticleFeatureVisibility = {};
   if (comments !== 'inherit') out.comments = comments;
   if (toc !== 'inherit') out.toc = toc;
   if (related !== 'inherit') out.related = related;
+  if (affiliate !== 'inherit') out.affiliate = affiliate;
 
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -120,6 +124,7 @@ export function resolveArticleVisibility(
   const globalComments = config.comments?.enabled !== false;
   const globalToc = config.site?.showArticleToc !== false;
   const globalRelated = config.site?.showInlineRelated !== false;
+  const globalAffiliate = Boolean(config.site?.shopeeRotator?.enabled);
 
   const tagRules = normalizeTagVisibilityRulesMap(config.site?.tagVisibilityRules);
   const seenTags = new Set<string>();
@@ -147,11 +152,19 @@ export function resolveArticleVisibility(
     tagRules,
     articleVis
   );
+  const affiliate = resolveSingleFeature(
+    'affiliate',
+    globalAffiliate,
+    normalizedTags,
+    tagRules,
+    articleVis
+  );
 
   return {
     comments: comments.enabled,
     toc: toc.enabled,
     related: related.enabled,
-    details: { comments, toc, related },
+    affiliate: affiliate.enabled,
+    details: { comments, toc, related, affiliate },
   };
 }

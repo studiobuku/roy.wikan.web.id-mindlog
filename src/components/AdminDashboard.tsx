@@ -29,6 +29,7 @@ import {
   Settings,
   Share2,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -144,6 +145,7 @@ import { LogoCustomizer } from './LogoCustomizer';
 import { NoteEditor } from './NoteEditor';
 import { NoteImportPanel } from './NoteImportPanel';
 import { PromptBuilderPanel, type Stage3PolishRequest } from './PromptBuilderPanel';
+import { ShopeeRotatorPanel } from './ShopeeRotatorPanel';
 
 export type AdminTab = 'notes' | 'editor' | 'stats' | 'comments' | 'settings';
 
@@ -239,6 +241,7 @@ export function AdminDashboard({
     polishRequest || null
   );
   const [cameFromEditorForPolish, setCameFromEditorForPolish] = useState(false);
+  const [rotatorSubTab, setRotatorSubTab] = useState<'banner' | 'shopee'>('banner');
   const [heroAutoPreviewOffset, setHeroAutoPreviewOffset] = useState(0);
   const [showAllAutoHeroCandidates, setShowAllAutoHeroCandidates] = useState(false);
   const [h1AuditPanelOpen, setH1AuditPanelOpen] = useState(false);
@@ -755,7 +758,7 @@ export function AdminDashboard({
     },
     {
       id: 'banner-rotator',
-      label: '9. Banner Rotator',
+      label: en ? '9. Banner & Shopee Rotator' : '9. Banner dan Shopee Rotator',
       icon: Megaphone,
       activeClass:
         'border-indigo-400 dark:border-indigo-500 bg-indigo-100/95 dark:bg-indigo-950/75 text-indigo-950 dark:text-indigo-50 ring-2 ring-indigo-400/40 shadow-sm font-bold',
@@ -2538,6 +2541,7 @@ export function AdminDashboard({
                   { key: 'comments', label: en ? 'Comments' : 'Komentar' },
                   { key: 'toc', label: en ? 'TOC' : 'Daftar Isi (TOC)' },
                   { key: 'related', label: en ? 'Read Also' : '"Baca Juga"' },
+                  { key: 'affiliate', label: 'Shopee Affiliate' },
                 ];
                 return (
                   <div
@@ -2558,7 +2562,7 @@ export function AdminDashboard({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1 max-w-2xl">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 flex-1 max-w-3xl">
                       {features.map((feat) => {
                         const mode: VisibilityRuleMode = rule[feat.key] || 'inherit';
                         return (
@@ -7012,37 +7016,86 @@ export function AdminDashboard({
                     </div>
                   )}
 
-                  {/* 9. BANNER ROTATOR (10 SLOT ROTASI) */}
+                  {/* 9. BANNER DAN SHOPEE ROTATOR */}
                   {activeAdvancedSection === 'banner-rotator' && (
                     <div className="space-y-5">
-                      <section className="rounded-xl border border-indigo-200/90 dark:border-indigo-800/60 bg-indigo-50/80 dark:bg-indigo-950/25 px-5 py-4">
-                        <div className="flex items-center gap-3 mb-1.5">
+                      <section className="rounded-xl border border-indigo-200/90 dark:border-indigo-800/60 bg-indigo-50/80 dark:bg-indigo-950/25 px-5 py-4 space-y-3">
+                        <div className="flex items-center gap-3">
                           <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-600 text-white dark:bg-indigo-400 dark:text-slate-950 shadow-xs shrink-0">
                             <Megaphone className="w-4 h-4" />
                           </span>
-                          <h3 className="text-lg sm:text-xl font-display font-extrabold tracking-tight text-indigo-950 dark:text-indigo-50 leading-snug">
-                            {en
-                              ? '9. Banner Rotator (10 Configurable Slots)'
-                              : '9. Banner Rotator (10 Slot Rotasi)'}
-                          </h3>
+                          <div>
+                            <h3 className="text-lg sm:text-xl font-display font-extrabold tracking-tight text-indigo-950 dark:text-indigo-50 leading-snug">
+                              {en
+                                ? '9. Banner & Shopee Rotator'
+                                : '9. Banner dan Shopee Rotator'}
+                            </h3>
+                            <p className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200/90 mt-0.5 leading-relaxed">
+                              {en
+                                ? 'Manage 10 rotating floating announcement banners and the No-API Shopee Affiliate product rotator with automatic an_redir wrapping and article opt-out rules.'
+                                : 'Atur 10 slot banner pengumuman mengambang serta rotator produk Shopee Affiliate (Mode Ringan Tanpa API) dengan pembungkus otomatis an_redir dan pengecualian artikel.'}
+                            </p>
+                          </div>
                         </div>
-                        <p className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200/90 mt-1 leading-relaxed">
-                          {en
-                            ? 'Configure up to 10 rotating bottom banners matching the privacy notice layout — each with its own base color, copy, links, buttons, and auto-hide or click-to-dismiss rules.'
-                            : 'Atur hingga 10 slot banner mengambang berdesain identik dengan banner privasi — masing-masing memiliki warna dasar, kalimat, link, tombol, opsi, serta durasi hilang otomatis atau klik tombol yang berbeda.'}
-                        </p>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-indigo-200/70 dark:border-indigo-800/40">
+                          <button
+                            type="button"
+                            onClick={() => setRotatorSubTab('banner')}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border transition-all ${
+                              rotatorSubTab === 'banner'
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Megaphone className="w-3.5 h-3.5" />
+                            <span>
+                              {en ? 'Floating Banner (10 Slots)' : 'Banner Mengambang (10 Slot)'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setRotatorSubTab('shopee')}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border transition-all ${
+                              rotatorSubTab === 'shopee'
+                                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                                : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            <span>
+                              {en
+                                ? `Shopee Affiliate Rotator (${cfgDraft.site.shopeeRotator?.items.length || 0})`
+                                : `Shopee Affiliate Rotator (${cfgDraft.site.shopeeRotator?.items.length || 0})`}
+                            </span>
+                          </button>
+                        </div>
                       </section>
 
-                      <BannerRotatorCustomizer
-                        site={cfgDraft.site}
-                        isDark={isDark}
-                        onUpdateBannerRotator={(nextRotator, immediateRemote) =>
-                          handleLiveSiteAppearance(
-                            { bannerRotator: nextRotator },
-                            { immediateRemote }
-                          )
-                        }
-                      />
+                      {rotatorSubTab === 'banner' ? (
+                        <BannerRotatorCustomizer
+                          site={cfgDraft.site}
+                          isDark={isDark}
+                          onUpdateBannerRotator={(nextRotator, immediateRemote) =>
+                            handleLiveSiteAppearance(
+                              { bannerRotator: nextRotator },
+                              { immediateRemote }
+                            )
+                          }
+                        />
+                      ) : (
+                        <ShopeeRotatorPanel
+                          config={cfgDraft}
+                          notes={notes}
+                          onUpdateShopeeRotator={(nextShopee, immediateRemote) =>
+                            handleLiveSiteAppearance(
+                              { shopeeRotator: nextShopee },
+                              { immediateRemote }
+                            )
+                          }
+                        />
+                      )}
                     </div>
                   )}
 

@@ -1650,6 +1650,7 @@ export function parseMarkdownWithFrontmatter(
     comments: meta.visibilityComments,
     toc: meta.visibilityToc,
     related: meta.visibilityRelated,
+    affiliate: meta.visibilityAffiliate,
   });
 
   return {
@@ -1713,6 +1714,9 @@ export function serializeNoteToMarkdown(note: Note): string {
   }
   if (normalizedVisibility?.related) {
     lines.push(`visibilityRelated: "${normalizedVisibility.related}"`);
+  }
+  if (normalizedVisibility?.affiliate) {
+    lines.push(`visibilityAffiliate: "${normalizedVisibility.affiliate}"`);
   }
 
   lines.push('---', '', note.contentMd.trim(), '');
