@@ -106,6 +106,14 @@ const MATCH_STOPWORDS = new Set([
   'super',
   'premium',
   'viral',
+  'bagus',
+  'awet',
+  'tahan',
+  'lama',
+  'cocok',
+  'wajib',
+  'punya',
+  'rekomendasi',
   'cod',
   'flash',
   'sale',
@@ -122,6 +130,63 @@ const MATCH_STOPWORDS = new Set([
   'free',
   'shipping',
   'seller',
+  'jual',
+  'sangat',
+  'paling',
+  'semua',
+  'setiap',
+  'cara',
+  'buat',
+  'agar',
+  'supaya',
+  'saat',
+  'ketika',
+  'jika',
+  'bila',
+  'karena',
+  'sebagai',
+  'oleh',
+  'atau',
+  'serta',
+  'maupun',
+  'tanpa',
+  'sampai',
+  'hingga',
+  'antara',
+  'warna',
+  'hitam',
+  'putih',
+  'merah',
+  'biru',
+  'hijau',
+  'kuning',
+  'abu',
+  'silver',
+  'gold',
+  'pink',
+  'ungu',
+  'coklat',
+  'ukuran',
+  'size',
+  'mini',
+  'kecil',
+  'besar',
+  'panjang',
+  'pendek',
+  'tipe',
+  'seri',
+  'versi',
+  'paket',
+  'lengkap',
+  'komplit',
+  'tahun',
+  'bulan',
+  'hari',
+  'jam',
+  'pcs',
+  'unit',
+  'set',
+  'box',
   'the',
   'and',
   'for',
@@ -129,6 +194,20 @@ const MATCH_STOPWORDS = new Set([
   'with',
   'that',
   'this',
+  'are',
+  'was',
+  'were',
+  'have',
+  'has',
+  'can',
+  'will',
+  'you',
+  'your',
+  'our',
+  'new',
+  'top',
+  'hot',
+  'big',
   'check',
   'price',
   'view',
@@ -960,44 +1039,54 @@ export interface ShopeeEligibilityResult {
 export function isArticleEligibleForShopeeRotator(
   config: Pick<DevLogConfig, 'site' | 'comments'>,
   note: Pick<Note, 'slug' | 'status' | 'tags' | 'visibility' | 'contentMd'>,
-  precomputedWordCount?: number
+  precomputedWordCount?: number,
+  options?: { ignoreGlobalSwitches?: boolean }
 ): ShopeeEligibilityResult {
   const rotator = normalizeShopeeRotatorConfig(
     config.site.shopeeRotator,
     config.site.baseUrl
   );
-  if (!rotator.enabled) {
-    return { eligible: false, reason: 'disabled', publicWordCount: precomputedWordCount ?? 0 };
+  const wordCount =
+    precomputedWordCount !== undefined
+      ? precomputedWordCount
+      : extractPublicArticleTextAndWordCount(note.contentMd).wordCount;
+
+  if (!options?.ignoreGlobalSwitches) {
+    if (!rotator.enabled) {
+      return { eligible: false, reason: 'disabled', publicWordCount: wordCount };
+    }
   }
   if (note.status !== 'published') {
     return {
       eligible: false,
       reason: 'not-published',
-      publicWordCount: precomputedWordCount ?? 0,
+      publicWordCount: wordCount,
     };
   }
 
-  const activeItems = rotator.items.filter((it) => it.enabled && Boolean(it.productUrl));
-  if (activeItems.length === 0) {
-    return {
-      eligible: false,
-      reason: 'no-active-items',
-      publicWordCount: precomputedWordCount ?? 0,
-    };
-  }
+  if (!options?.ignoreGlobalSwitches) {
+    const activeItems = rotator.items.filter((it) => it.enabled && Boolean(it.productUrl));
+    if (activeItems.length === 0) {
+      return {
+        eligible: false,
+        reason: 'no-active-items',
+        publicWordCount: wordCount,
+      };
+    }
 
-  const hasUsableItems =
-    Boolean(rotator.affiliateId) ||
-    activeItems.some((it) => {
-      const analyzed = analyzeShopeeUrl(it.productUrl, rotator.stripTrackingQueryParams);
-      return analyzed.valid && !analyzed.canWrapAnRedir;
-    });
-  if (!hasUsableItems) {
-    return {
-      eligible: false,
-      reason: 'missing-affiliate-id',
-      publicWordCount: precomputedWordCount ?? 0,
-    };
+    const hasUsableItems =
+      Boolean(rotator.affiliateId) ||
+      activeItems.some((it) => {
+        const analyzed = analyzeShopeeUrl(it.productUrl, rotator.stripTrackingQueryParams);
+        return analyzed.valid && !analyzed.canWrapAnRedir;
+      });
+    if (!hasUsableItems) {
+      return {
+        eligible: false,
+        reason: 'missing-affiliate-id',
+        publicWordCount: wordCount,
+      };
+    }
   }
 
   const cleanSlug = String(note.slug || '').trim().toLowerCase();
@@ -1040,10 +1129,6 @@ export function isArticleEligibleForShopeeRotator(
     }
   }
 
-  const wordCount =
-    precomputedWordCount !== undefined
-      ? precomputedWordCount
-      : extractPublicArticleTextAndWordCount(note.contentMd).wordCount;
   if (wordCount < SHOPEE_MIN_PUBLIC_WORDS) {
     return {
       eligible: false,
@@ -1081,9 +1166,10 @@ function extractMeaningfulTokens(title: string, ctaLabel: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const token of combined.split(/\s+/)) {
-    if (!token || token.length < 3) continue;
+    if (!token) continue;
+    if (token.length < 3 && !/^(ai|pc|tv|hp|ac)$/.test(token)) continue;
     if (MATCH_STOPWORDS.has(token)) continue;
-    if (/^\d+$/.test(token)) continue;
+    if (/^\d+$/.test(token) || !/[a-z]/.test(token)) continue;
     if (seen.has(token)) continue;
     seen.add(token);
     out.push(token);
@@ -1096,22 +1182,35 @@ export interface ScoredShopeeCandidate {
   score: number;
   tagScore: number;
   bodyScore: number;
+  matchedCount: number;
+  matchedKeywords: string[];
 }
 
 export interface ShopeeSelectionDiagnostics {
   selected: ShopeeProductItem | null;
   mode: 'matched-pool' | 'fallback-global' | 'none';
   matchedPool: ScoredShopeeCandidate[];
+  evaluatedItems: ScoredShopeeCandidate[];
   fallbackCount: number;
   topScore: number;
 }
 
+function hasArticleToken(wordSet: Set<string>, token: string): boolean {
+  if (!token || wordSet.size === 0) return false;
+  if (wordSet.has(token)) return true;
+  if (token.length > 3 && token.endsWith('s') && wordSet.has(token.slice(0, -1))) return true;
+  if (token.length > 2 && wordSet.has(`${token}s`)) return true;
+  if (token.length > 5 && token.endsWith('nya') && wordSet.has(token.slice(0, -3))) return true;
+  return false;
+}
+
 export function evaluateShopeeCandidatesForNote(
   rotator: ShopeeRotatorConfig,
-  note: Pick<Note, 'slug' | 'tags' | 'contentMd'>
+  note: Pick<Note, 'slug' | 'tags' | 'contentMd'> & { title?: string }
 ): {
   usableItems: ShopeeProductItem[];
   matchedPool: ScoredShopeeCandidate[];
+  evaluatedItems: ScoredShopeeCandidate[];
   fallbackItems: ShopeeProductItem[];
 } {
   const usableItems = rotator.items.filter((item) => {
@@ -1122,16 +1221,28 @@ export function evaluateShopeeCandidatesForNote(
   });
 
   if (usableItems.length === 0) {
-    return { usableItems: [], matchedPool: [], fallbackItems: [] };
+    return { usableItems: [], matchedPool: [], evaluatedItems: [], fallbackItems: [] };
   }
 
-  // Normalisasi bodyText 1x pass (O(n)) sebelum loop seluruh item aktif
+  // Normalisasi bodyText + judul artikel 1x pass (O(n)) sebelum loop seluruh item aktif
   const { normalizedBodyText } = extractPublicArticleTextAndWordCount(note.contentMd);
   const bodyWordSet = new Set(normalizedBodyText ? normalizedBodyText.split(' ') : []);
+  if (note.title) {
+    const titleWords = String(note.title)
+      .toLowerCase()
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .replace(/[-_]+/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    for (const tw of titleWords) {
+      bodyWordSet.add(tw);
+    }
+  }
   const articleTags = (note.tags || []).map((t) => normalizeMatchTag(t)).filter(Boolean);
   const articleTagSet = new Set(articleTags);
 
   const matchedPool: ScoredShopeeCandidate[] = [];
+  const evaluatedItems: ScoredShopeeCandidate[] = [];
   const fallbackItems: ShopeeProductItem[] = [];
 
   for (const item of usableItems) {
@@ -1139,18 +1250,23 @@ export function evaluateShopeeCandidatesForNote(
       fallbackItems.push(item);
     }
 
-    // 1. Skor Tag Target / Keywords (maks 55 poin) — cek terhadap tag artikel DAN body artikel (O(1) Set lookup)
+    const matchedSet = new Set<string>();
+
+    // 1. Skor Tag Target / Keywords (maks 55 poin) — cek tag artikel DAN body artikel (O(1) Set lookup)
+    // Gunakan denominator efektif maks 3 kata agar judul Shopee panjang tidak mendilusi kecocokan topik.
     let tagScore = 0;
     const itemTags = item.targetTags.map((t) => normalizeMatchTag(t)).filter(Boolean);
     if (itemTags.length > 0) {
       let matchedWeight = 0;
       let exactTagCount = 0;
+      let partialTagCount = 0;
       for (const iTag of itemTags) {
         let tagMatch = 0;
         if (articleTagSet.size > 0) {
           if (articleTagSet.has(iTag)) {
             tagMatch = 1;
             exactTagCount += 1;
+            matchedSet.add(`#${iTag}`);
           } else {
             const iWordsForTag = iTag.split(' ');
             const hasPartial = articleTags.some(
@@ -1161,6 +1277,8 @@ export function evaluateShopeeCandidatesForNote(
             );
             if (hasPartial) {
               tagMatch = 0.65;
+              partialTagCount += 1;
+              matchedSet.add(`#${iTag}`);
             }
           }
         }
@@ -1169,11 +1287,17 @@ export function evaluateShopeeCandidatesForNote(
         if (bodyWordSet.size > 0) {
           const iWords = iTag.split(' ').filter(Boolean);
           if (iWords.length === 1) {
-            if (bodyWordSet.has(iWords[0])) bodyMatch = 1;
+            if (hasArticleToken(bodyWordSet, iWords[0])) {
+              bodyMatch = 1;
+              matchedSet.add(iWords[0]);
+            }
           } else if (iWords.length > 1) {
             let wHits = 0;
             for (const w of iWords) {
-              if (bodyWordSet.has(w)) wHits += 1;
+              if (hasArticleToken(bodyWordSet, w)) {
+                wHits += 1;
+                matchedSet.add(w);
+              }
             }
             bodyMatch = wHits / iWords.length;
           }
@@ -1181,36 +1305,69 @@ export function evaluateShopeeCandidatesForNote(
 
         matchedWeight += Math.max(tagMatch, bodyMatch);
       }
-      const ratio = Math.min(1, matchedWeight / Math.max(1, itemTags.length));
-      tagScore = Math.min(55, ratio * 55 + (exactTagCount > 0 ? 5 : 0));
+
+      const effectiveTagDenom = Math.min(itemTags.length, 3);
+      const bodyKeywordRatio = Math.min(1, matchedWeight / Math.max(1, effectiveTagDenom));
+      const directTagPoints =
+        exactTagCount >= 2 ? 55 : exactTagCount === 1 ? 45 : partialTagCount > 0 ? 32 : 0;
+      tagScore = Math.min(
+        55,
+        Math.max(directTagPoints, bodyKeywordRatio * 55) + (exactTagCount > 0 ? 5 : 0)
+      );
     }
 
-    // 2. Skor Isi Body & Kata Inti CTA (maks 45 poin) — O(1) per token terhadap bodyWordSet
+    // 2. Skor Isi Body & Kata Inti Judul/CTA (maks 45 poin) — O(1) per token terhadap bodyWordSet
+    // Jika minimal 1 kata inti dari judul produk Shopee cocok dengan body artikel, skor otomatis memenuhi ambang >= 65%
+    // dan produk dengan lebih banyak kata cocok tetap berperingkat lebih tinggi (78–100).
     let bodyScore = 0;
+    const titleTokens = extractMeaningfulTokens(item.title, '');
+    const titleTokenSet = new Set(titleTokens);
     const coreTokens = extractMeaningfulTokens(item.title, item.ctaLabel);
+    let titleHitCount = 0;
     if (coreTokens.length > 0 && bodyWordSet.size > 0) {
       let hitCount = 0;
       for (const tok of coreTokens) {
-        if (bodyWordSet.has(tok)) {
+        if (hasArticleToken(bodyWordSet, tok)) {
           hitCount += 1;
+          matchedSet.add(tok);
+          if (titleTokenSet.has(tok)) {
+            titleHitCount += 1;
+          }
         }
       }
-      bodyScore = (hitCount / coreTokens.length) * 45;
+      const effectiveBodyDenom = Math.min(coreTokens.length, 3);
+      bodyScore = Math.min(45, (hitCount / Math.max(1, effectiveBodyDenom)) * 45);
+      if (titleHitCount >= 1) {
+        bodyScore = Math.max(bodyScore, titleHitCount >= 3 ? 45 : titleHitCount === 2 ? 38 : 32);
+      }
     }
 
-    const totalScore = Math.min(100, Math.round((tagScore + bodyScore) * 10) / 10);
+    let rawTotal = tagScore + bodyScore;
+    if (titleHitCount >= 1) {
+      const floorScore = titleHitCount >= 3 ? 90 : titleHitCount === 2 ? 78 : SHOPEE_MATCH_THRESHOLD;
+      rawTotal = Math.max(rawTotal, floorScore);
+    }
+    const totalScore = Math.min(100, Math.round(rawTotal * 10) / 10);
+    const matchedKeywords = Array.from(matchedSet);
+    const entry: ScoredShopeeCandidate = {
+      item,
+      score: totalScore,
+      tagScore: Math.round(tagScore * 10) / 10,
+      bodyScore: Math.round(bodyScore * 10) / 10,
+      matchedCount: matchedKeywords.length,
+      matchedKeywords,
+    };
+    evaluatedItems.push(entry);
     if (totalScore >= SHOPEE_MATCH_THRESHOLD) {
-      matchedPool.push({
-        item,
-        score: totalScore,
-        tagScore: Math.round(tagScore * 10) / 10,
-        bodyScore: Math.round(bodyScore * 10) / 10,
-      });
+      matchedPool.push(entry);
     }
   }
 
-  matchedPool.sort((a, b) => b.score - a.score);
-  return { usableItems, matchedPool, fallbackItems };
+  const sortScored = (a: ScoredShopeeCandidate, b: ScoredShopeeCandidate) =>
+    b.score - a.score || b.matchedCount - a.matchedCount;
+  matchedPool.sort(sortScored);
+  evaluatedItems.sort(sortScored);
+  return { usableItems, matchedPool, evaluatedItems, fallbackItems };
 }
 
 function pickFromOrderedCandidates<T extends { id?: string }>(
@@ -1253,7 +1410,7 @@ function pickFromOrderedCandidates<T extends { id?: string }>(
 
 export function selectShopeeProductWithDiagnostics(
   rotator: ShopeeRotatorConfig,
-  note: Pick<Note, 'slug' | 'tags' | 'contentMd'>,
+  note: Pick<Note, 'slug' | 'tags' | 'contentMd'> & { title?: string },
   options?: {
     placement?: 'mid' | 'bottom';
     excludeItemId?: string;
@@ -1261,7 +1418,10 @@ export function selectShopeeProductWithDiagnostics(
   }
 ): ShopeeSelectionDiagnostics {
   const placement = options?.placement || 'bottom';
-  const { matchedPool, fallbackItems } = evaluateShopeeCandidatesForNote(rotator, note);
+  const { matchedPool, evaluatedItems, fallbackItems } = evaluateShopeeCandidatesForNote(
+    rotator,
+    note
+  );
 
   if (matchedPool.length > 0) {
     const topScore = matchedPool[0].score;
@@ -1290,6 +1450,7 @@ export function selectShopeeProductWithDiagnostics(
       selected: picked,
       mode: picked ? 'matched-pool' : 'none',
       matchedPool,
+      evaluatedItems,
       fallbackCount: fallbackItems.length,
       topScore,
     };
@@ -1306,8 +1467,9 @@ export function selectShopeeProductWithDiagnostics(
       selected: null,
       mode: 'none',
       matchedPool: [],
+      evaluatedItems,
       fallbackCount: 0,
-      topScore: 0,
+      topScore: evaluatedItems[0]?.score || 0,
     };
   }
 
@@ -1323,14 +1485,15 @@ export function selectShopeeProductWithDiagnostics(
     selected: pickedFallback,
     mode: pickedFallback ? 'fallback-global' : 'none',
     matchedPool: [],
+    evaluatedItems,
     fallbackCount: fallbackItems.length,
-    topScore: 0,
+    topScore: evaluatedItems[0]?.score || 0,
   };
 }
 
 export function selectShopeeProductForPlacement(
   rotator: ShopeeRotatorConfig,
-  note: Pick<Note, 'slug' | 'tags' | 'contentMd'>,
+  note: Pick<Note, 'slug' | 'tags' | 'contentMd'> & { title?: string },
   options?: {
     placement?: 'mid' | 'bottom';
     excludeItemId?: string;

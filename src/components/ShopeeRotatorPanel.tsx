@@ -106,28 +106,44 @@ export function ShopeeRotatorPanel({
   );
 
   const eligibilityMap = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof isArticleEligibleForShopeeRotator>>();
-    let eligible = 0;
+    const map = new Map<
+      string,
+      {
+        live: ReturnType<typeof isArticleEligibleForShopeeRotator>;
+        content: ReturnType<typeof isArticleEligibleForShopeeRotator>;
+      }
+    >();
+    let liveEligible = 0;
+    let contentEligible = 0;
     let excluded = 0;
     let tooShort = 0;
     for (const note of publishedNotes) {
-      const res = isArticleEligibleForShopeeRotator(config, note);
-      map.set(note.slug, res);
-      if (res.eligible) {
-        eligible += 1;
+      const contentRes = isArticleEligibleForShopeeRotator(config, note, undefined, {
+        ignoreGlobalSwitches: true,
+      });
+      const liveRes = isArticleEligibleForShopeeRotator(
+        config,
+        note,
+        contentRes.publicWordCount
+      );
+      map.set(note.slug, { live: liveRes, content: contentRes });
+      if (liveRes.eligible) liveEligible += 1;
+      if (contentRes.eligible) {
+        contentEligible += 1;
       } else if (
-        res.reason === 'excluded-slug' ||
-        res.reason === 'excluded-tag' ||
-        res.reason === 'article-override-hide'
+        contentRes.reason === 'excluded-slug' ||
+        contentRes.reason === 'excluded-tag' ||
+        contentRes.reason === 'article-override-hide'
       ) {
         excluded += 1;
-      } else if (res.reason === 'below-min-words') {
+      } else if (contentRes.reason === 'below-min-words') {
         tooShort += 1;
       }
     }
     return {
       map,
-      eligible,
+      eligible: liveEligible,
+      contentEligible,
       excluded,
       tooShort,
       totalPublished: publishedNotes.length,
@@ -336,12 +352,26 @@ export function ShopeeRotatorPanel({
 
   const simEvaluation = useMemo(() => {
     if (!simNote) return null;
-    const gate = eligibilityMap.map.get(simNote.slug) || isArticleEligibleForShopeeRotator(config, simNote);
-    const diag = selectShopeeProductWithDiagnostics(rotator, simNote, {
-      placement: rotator.placement === 'mid' ? 'mid' : 'bottom',
-      advancePointer: false,
-    });
-    return { gate, diag };
+    const entry = eligibilityMap.map.get(simNote.slug);
+    const gate = entry?.live || isArticleEligibleForShopeeRotator(config, simNote);
+    const contentGate =
+      entry?.content ||
+      isArticleEligibleForShopeeRotator(config, simNote, gate.publicWordCount, {
+        ignoreGlobalSwitches: true,
+      });
+    const diag = selectShopeeProductWithDiagnostics(
+      {
+        ...rotator,
+        // Tetap jalankan simulasi skor di tester meski Affiliate ID masih kosong saat tahap uji coba
+        affiliateId: rotator.affiliateId || '14354840000',
+      },
+      simNote,
+      {
+        placement: rotator.placement === 'mid' ? 'mid' : 'bottom',
+        advancePointer: false,
+      }
+    );
+    return { gate, contentGate, diag };
   }, [simNote, eligibilityMap.map, config, rotator]);
 
   const activeProblemList = bulkPreview?.skipped.length
@@ -368,8 +398,17 @@ export function ShopeeRotatorPanel({
               </span>
               <span className="block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                 {en
-                  ? `${activeItemsCount} active (${fallbackGlobalCount} global fallback) · ${eligibilityMap.eligible}/${eligibilityMap.totalPublished} eligible (≥${SHOPEE_MIN_PUBLIC_WORDS} words), ${eligibilityMap.excluded} excluded, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} words.`
-                  : `${activeItemsCount} produk aktif (${fallbackGlobalCount} cadangan global) · ${eligibilityMap.eligible}/${eligibilityMap.totalPublished} artikel siap (≥${SHOPEE_MIN_PUBLIC_WORDS} kata), ${eligibilityMap.excluded} dikecualikan, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} kata.`}
+                  ? `${activeItemsCount} active (${fallbackGlobalCount} global fallback) · ${eligibilityMap.contentEligible}/${eligibilityMap.totalPublished} content-ready (≥${SHOPEE_MIN_PUBLIC_WORDS} words), ${eligibilityMap.excluded} excluded, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} words.`
+                  : `${activeItemsCount} produk aktif (${fallbackGlobalCount} cadangan global) · ${eligibilityMap.contentEligible}/${eligibilityMap.totalPublished} artikel memenuhi syarat konten (≥${SHOPEE_MIN_PUBLIC_WORDS} kata), ${eligibilityMap.excluded} dikecualikan, ${eligibilityMap.tooShort} <${SHOPEE_MIN_PUBLIC_WORDS} kata.`}
+                {!rotator.enabled
+                  ? en
+                    ? ' (Master switch OFF)'
+                    : ' · Saklar utama belum dicentang'
+                  : activeItemsCount === 0
+                  ? en
+                    ? ' (Add active products below)'
+                    : ' · Tambahkan produk aktif di bawah'
+                  : ''}
               </span>
             </span>
           </label>
@@ -747,8 +786,22 @@ export function ShopeeRotatorPanel({
               </span>
               {simEvaluation.gate.eligible ? (
                 <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-semibold">
-                  ✓ {en ? 'Eligible' : 'Lolos'} ({simEvaluation.gate.publicWordCount}{' '}
+                  ✓ {en ? 'Eligible & Active' : 'Lolos & Aktif'} ({simEvaluation.gate.publicWordCount}{' '}
                   {en ? 'words' : 'kata'})
+                </span>
+              ) : simEvaluation.contentGate.eligible ? (
+                <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-semibold">
+                  ⚠{' '}
+                  {simEvaluation.gate.reason === 'disabled'
+                    ? en
+                      ? 'Content Eligible, Master Switch OFF'
+                      : 'Konten Lolos, Saklar Utama Belum Aktif'
+                    : simEvaluation.gate.reason === 'missing-affiliate-id'
+                    ? en
+                      ? 'Content Eligible, Affiliate ID Missing'
+                      : 'Konten Lolos, Affiliate ID Kosong'
+                    : simEvaluation.gate.reason}{' '}
+                  ({simEvaluation.contentGate.publicWordCount} {en ? 'words' : 'kata'})
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 font-semibold">
@@ -757,7 +810,7 @@ export function ShopeeRotatorPanel({
                 </span>
               )}
 
-              {simEvaluation.gate.eligible && (
+              {simEvaluation.contentGate.eligible && (
                 <>
                   <span>·</span>
                   <span>
@@ -778,14 +831,60 @@ export function ShopeeRotatorPanel({
                     ) : (
                       <span className="text-slate-500">
                         {en
-                          ? 'No item scored ≥ 65 and no is_fallback_global active (Fail-safe: hidden).'
-                          : 'Tidak ada item mencapai ≥ 65 poin dan belum ada Cadangan Global (Fail-safe: tidak tampil).'}
+                          ? `No item scored ≥ ${SHOPEE_MATCH_THRESHOLD} and no is_fallback_global active (Fail-safe: hidden).`
+                          : `Belum ada item mencapai ≥ ${SHOPEE_MATCH_THRESHOLD} poin dan belum ada Cadangan Global (Fail-safe: tidak tampil).`}
                       </span>
                     )}
                   </span>
                 </>
               )}
             </div>
+
+            {simEvaluation.contentGate.eligible &&
+              simEvaluation.diag.evaluatedItems.length > 0 && (
+                <div className="pt-2 border-t border-amber-200/70 dark:border-amber-900/40 space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {en
+                      ? 'Top Product Matching Scores (Threshold ≥ 65):'
+                      : 'Rincian Skor Pencocokan Produk Teratas (Ambang ≥ 65):'}
+                  </div>
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {simEvaluation.diag.evaluatedItems.slice(0, 5).map((cand) => (
+                      <div
+                        key={cand.item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 text-[11px] rounded px-2 py-1 bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800"
+                      >
+                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[260px]">
+                          {cand.item.title}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono">
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-bold tabular-nums ${
+                              cand.score >= SHOPEE_MATCH_THRESHOLD
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {cand.score}/100
+                          </span>
+                          <span className="text-slate-500">
+                            Tag:{cand.tagScore} Body:{cand.bodyScore}
+                          </span>
+                          <span className="text-sky-700 dark:text-sky-300">
+                            {cand.matchedKeywords.length > 0
+                              ? `${en ? 'Matched' : 'Cocok'}: ${cand.matchedKeywords
+                                  .slice(0, 5)
+                                  .join(', ')}`
+                              : en
+                              ? '0 matched'
+                              : '0 cocok'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
         )}
       </div>
@@ -1261,28 +1360,39 @@ export function ShopeeRotatorPanel({
             <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 divide-y divide-slate-100 dark:divide-slate-800/80">
               {filteredPublishedNotes.map((n) => {
                 const isExcludedSlug = rotator.excludedSlugs.includes(n.slug.toLowerCase());
-                const gate = eligibilityMap.map.get(n.slug);
+                const gateEntry = eligibilityMap.map.get(n.slug);
+                const liveGate = gateEntry?.live;
+                const contentGate = gateEntry?.content;
+                const wordCnt = contentGate?.publicWordCount ?? 0;
+
                 const statusBadge = isExcludedSlug
                   ? en
                     ? 'Excluded Slug'
                     : 'Dikecualikan'
-                  : gate?.reason === 'article-override-hide'
+                  : contentGate?.reason === 'article-override-hide'
                   ? en
                     ? 'Editor Opt-Out'
                     : 'Opt-Out Editor'
-                  : gate?.reason === 'excluded-tag'
+                  : contentGate?.reason === 'excluded-tag'
                   ? en
                     ? 'Excluded Tag'
                     : 'Tag Pengecualian'
-                  : gate?.reason === 'below-min-words'
-                  ? `< ${SHOPEE_MIN_PUBLIC_WORDS} ${en ? 'words' : 'kata'} (${gate.publicWordCount})`
-                  : `${en ? 'Eligible' : 'Siap'} (${gate?.publicWordCount ?? 0} ${en ? 'w' : 'kata'})`;
+                  : contentGate?.reason === 'below-min-words'
+                  ? `< ${SHOPEE_MIN_PUBLIC_WORDS} ${en ? 'words' : 'kata'} (${wordCnt})`
+                  : liveGate?.reason === 'disabled'
+                  ? `${en ? 'Content OK' : 'Konten OK'} (${wordCnt}) · ${en ? 'Off' : 'Nonaktif'}`
+                  : liveGate?.reason === 'no-active-items'
+                  ? `${en ? 'Content OK' : 'Konten OK'} (${wordCnt}) · ${en ? 'No Items' : '0 Produk'}`
+                  : liveGate?.reason === 'missing-affiliate-id'
+                  ? `${en ? 'Content OK' : 'Konten OK'} (${wordCnt}) · ${en ? 'No Aff ID' : 'Tanpa ID'}`
+                  : `${en ? 'Eligible' : 'Siap'} (${wordCnt} ${en ? 'w' : 'kata'})`;
 
                 const isBlocked =
                   isExcludedSlug ||
-                  gate?.reason === 'article-override-hide' ||
-                  gate?.reason === 'excluded-tag' ||
-                  gate?.reason === 'below-min-words';
+                  contentGate?.reason === 'article-override-hide' ||
+                  contentGate?.reason === 'excluded-tag' ||
+                  contentGate?.reason === 'below-min-words';
+                const isWaitingSwitch = !isBlocked && !liveGate?.eligible;
 
                 return (
                   <label
@@ -1309,6 +1419,8 @@ export function ShopeeRotatorPanel({
                       className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 tabular-nums ${
                         isBlocked
                           ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                          : isWaitingSwitch
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                           : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                       }`}
                     >
