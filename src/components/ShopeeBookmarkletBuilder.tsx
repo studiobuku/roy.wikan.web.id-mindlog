@@ -21,6 +21,7 @@ export function buildShopeeCollectorScript(options: {
   tags: string;
   cta: string;
   badge: string;
+  autoKw?: boolean;
   strip: boolean;
   en: boolean;
 }): string {
@@ -28,6 +29,7 @@ export function buildShopeeCollectorScript(options: {
     tags: String(options.tags || '').replace(/\|/g, ',').trim(),
     cta: String(options.cta || '').replace(/\|/g, ' ').trim(),
     badge: String(options.badge || '').replace(/\|/g, ' ').trim(),
+    autoKw: options.autoKw !== false,
     strip: options.strip !== false,
     en: Boolean(options.en),
   });
@@ -38,7 +40,21 @@ export function buildShopeeCollectorScript(options: {
     'var CFG=' + cfgJson + ';',
     'var QK="mindlog_shopee_pipe_queue_v1";',
     'var TK={sp_atk:1,xptdk:1,uls_trackid:1,smtt:1,utm_source:1,utm_medium:1,utm_campaign:1,utm_content:1,utm_term:1,fbclid:1,gclid:1,af_siteid:1,pid:1,c:1,af_click_lookback:1,af_reengagement_window:1,is_seller:1,mmp_pid:1,__classic__:1};',
+    'var SW={di:1,ke:1,dari:1,yang:1,dan:1,atau:1,untuk:1,dengan:1,pada:1,ini:1,itu:1,adalah:1,dalam:1,akan:1,juga:1,bisa:1,dapat:1,lebih:1,cek:1,lihat:1,promo:1,produk:1,shopee:1,harga:1,beli:1,terbaik:1,murah:1,termurah:1,diskon:1,resmi:1,original:1,ori:1,asli:1,baru:1,berkualitas:1,super:1,premium:1,viral:1,anti:1,toko:1,official:1,store:1,shop:1,gratis:1,ongkir:1,cod:1,flash:1,sale:1,big:1,ready:1,stock:1,stok:1,terlaris:1,garansi:1,free:1,shipping:1,best:1,seller:1,the:1,and:1,for:1,from:1,with:1,that:1,this:1,check:1,price:1,view:1,deal:1,on:1,in:1,to:1,of:1,by:1,all:1,set:1,pack:1,pcs:1,unit:1};',
     'function cl(s){return String(s||"").replace(/\\|/g," ").replace(/\\s+/g," ").trim();}',
+    'function kwFromTitle(title){',
+    'var out=[];var seen={};',
+    'if(CFG.tags){CFG.tags.split(",").forEach(function(p){var k=cl(p).toLowerCase();if(k&&!seen[k]){seen[k]=1;out.push(k);}});}',
+    'if(!CFG.autoKw)return out.join(", ");',
+    'var words=String(title||"").toLowerCase().replace(/[^a-z0-9\\s-]/g," ").replace(/[-_]+/g," ").split(/\\s+/);',
+    'var kwCount=0;',
+    'for(var i=0;i<words.length;i++){',
+    'var w=words[i];if(!w||SW[w]||/^\\d+$/.test(w)||!/[a-z]/.test(w))continue;',
+    'if(w.length<3&&!/^(ai|pc|tv|hp|ac|id)$/.test(w))continue;',
+    'if(!seen[w]){seen[w]=1;out.push(w);kwCount++;if(kwCount>=8)break;}',
+    '}',
+    'return out.join(", ");',
+    '}',
     'function cu(raw){',
     'try{',
     'var u=new URL(raw,location.href);',
@@ -88,7 +104,7 @@ export function buildShopeeCollectorScript(options: {
     'return best;',
     '}',
     'function makeRow(url,title,desc,img){',
-    'return [cl(url),cl(title),cl(desc),cl(img),CFG.tags,CFG.cta,CFG.badge].join(" | ");',
+    'return [cl(url),cl(title),cl(desc),cl(img),kwFromTitle(title),CFG.cta,CFG.badge].join(" | ");',
     '}',
     'function extract(){',
     'if(!isShopeeHost(location.hostname)){return {rows:[],err:CFG.en?"Open a Shopee page first (shopee.co.id / affiliate.shopee.co.id).":"Buka halaman Shopee terlebih dahulu (shopee.co.id / affiliate.shopee.co.id)."};}',
@@ -198,6 +214,7 @@ export function ShopeeBookmarkletBuilder({
   stripTrackingQueryParams = true,
 }: ShopeeBookmarkletBuilderProps) {
   const [open, setOpen] = useState(true);
+  const [autoKeywordsFromTitle, setAutoKeywordsFromTitle] = useState(true);
   const [defaultTags, setDefaultTags] = useState('');
   const [defaultCta, setDefaultCta] = useState(
     en ? DEFAULT_SHOPEE_CTA_EN : DEFAULT_SHOPEE_CTA_ID
@@ -214,10 +231,11 @@ export function ShopeeBookmarkletBuilder({
         tags: defaultTags,
         cta: defaultCta || (en ? DEFAULT_SHOPEE_CTA_EN : DEFAULT_SHOPEE_CTA_ID),
         badge: defaultBadge,
+        autoKw: autoKeywordsFromTitle,
         strip: stripTrackingQueryParams,
         en,
       }),
-    [defaultTags, defaultCta, defaultBadge, stripTrackingQueryParams, en]
+    [defaultTags, defaultCta, defaultBadge, autoKeywordsFromTitle, stripTrackingQueryParams, en]
   );
 
   const bookmarkletHref = useMemo(
@@ -355,6 +373,20 @@ export function ShopeeBookmarkletBuilder({
               />
             </div>
           </div>
+
+          <label className="inline-flex items-start gap-2 text-[11px] font-semibold text-slate-800 dark:text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoKeywordsFromTitle}
+              onChange={(e) => setAutoKeywordsFromTitle(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 dark:border-slate-700"
+            />
+            <span>
+              {en
+                ? 'Auto-split Shopee product title into comma-separated tag_target keywords (promo words filtered out for ≥ 65% body matching)'
+                : 'Otomatis pecah judul produk Shopee menjadi keywords koma di kolom tag_target (kata promo disaring agar pencocokan ≥ 65% dengan isi artikel akurat)'}
+            </span>
+          </label>
 
           {/* 2. Tombol Seret Bookmarklet & Tombol Salin */}
           <div className="rounded-lg border border-violet-300/80 dark:border-violet-700/70 bg-white dark:bg-slate-950/85 p-3.5 flex flex-wrap items-center justify-between gap-3">

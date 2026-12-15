@@ -97,10 +97,31 @@ const MATCH_STOPWORDS = new Set([
   'diskon',
   'resmi',
   'original',
+  'ori',
+  'asli',
+  'baru',
+  'termurah',
+  'terlaris',
+  'berkualitas',
+  'super',
+  'premium',
+  'viral',
+  'cod',
+  'flash',
+  'sale',
+  'ready',
+  'stok',
+  'stock',
+  'garansi',
   'toko',
   'official',
+  'store',
+  'shop',
   'gratis',
   'ongkir',
+  'free',
+  'shipping',
+  'seller',
   'the',
   'and',
   'for',
@@ -116,6 +137,8 @@ const MATCH_STOPWORDS = new Set([
   'in',
   'to',
   'of',
+  'by',
+  'all',
   'a',
   'an',
   'best',
@@ -1116,40 +1139,59 @@ export function evaluateShopeeCandidatesForNote(
       fallbackItems.push(item);
     }
 
-    // 1. Skor Tag Target (maks 55 poin)
+    // 1. Skor Tag Target / Keywords (maks 55 poin) — cek terhadap tag artikel DAN body artikel (O(1) Set lookup)
     let tagScore = 0;
     const itemTags = item.targetTags.map((t) => normalizeMatchTag(t)).filter(Boolean);
-    if (itemTags.length > 0 && articleTags.length > 0) {
+    if (itemTags.length > 0) {
       let matchedWeight = 0;
-      let exactCount = 0;
+      let exactTagCount = 0;
       for (const iTag of itemTags) {
-        if (articleTagSet.has(iTag)) {
-          matchedWeight += 1;
-          exactCount += 1;
-          continue;
+        let tagMatch = 0;
+        if (articleTagSet.size > 0) {
+          if (articleTagSet.has(iTag)) {
+            tagMatch = 1;
+            exactTagCount += 1;
+          } else {
+            const iWordsForTag = iTag.split(' ');
+            const hasPartial = articleTags.some(
+              (aTag) =>
+                aTag.includes(iTag) ||
+                iTag.includes(aTag) ||
+                iWordsForTag.some((w) => w.length >= 3 && aTag.split(' ').includes(w))
+            );
+            if (hasPartial) {
+              tagMatch = 0.65;
+            }
+          }
         }
-        const iWords = iTag.split(' ');
-        const hasPartial = articleTags.some(
-          (aTag) =>
-            aTag.includes(iTag) ||
-            iTag.includes(aTag) ||
-            iWords.some((w) => w.length >= 3 && aTag.split(' ').includes(w))
-        );
-        if (hasPartial) {
-          matchedWeight += 0.65;
+
+        let bodyMatch = 0;
+        if (bodyWordSet.size > 0) {
+          const iWords = iTag.split(' ').filter(Boolean);
+          if (iWords.length === 1) {
+            if (bodyWordSet.has(iWords[0])) bodyMatch = 1;
+          } else if (iWords.length > 1) {
+            let wHits = 0;
+            for (const w of iWords) {
+              if (bodyWordSet.has(w)) wHits += 1;
+            }
+            bodyMatch = wHits / iWords.length;
+          }
         }
+
+        matchedWeight += Math.max(tagMatch, bodyMatch);
       }
       const ratio = Math.min(1, matchedWeight / Math.max(1, itemTags.length));
-      tagScore = Math.min(55, ratio * 48 + (exactCount > 0 ? 7 : 0));
+      tagScore = Math.min(55, ratio * 55 + (exactTagCount > 0 ? 5 : 0));
     }
 
-    // 2. Skor Isi Body & Kata Inti CTA (maks 45 poin)
+    // 2. Skor Isi Body & Kata Inti CTA (maks 45 poin) — O(1) per token terhadap bodyWordSet
     let bodyScore = 0;
     const coreTokens = extractMeaningfulTokens(item.title, item.ctaLabel);
-    if (coreTokens.length > 0 && normalizedBodyText) {
+    if (coreTokens.length > 0 && bodyWordSet.size > 0) {
       let hitCount = 0;
       for (const tok of coreTokens) {
-        if (bodyWordSet.has(tok) || normalizedBodyText.includes(` ${tok} `)) {
+        if (bodyWordSet.has(tok)) {
           hitCount += 1;
         }
       }
