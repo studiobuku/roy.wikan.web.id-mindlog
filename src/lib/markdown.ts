@@ -1,14 +1,13 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import type { ContentSegment, LockedBlock, Note, NoteStatus } from '../types/note';
+import type { ContentSegment, LockedBlock, Note, NoteStatus, WidgetBlock } from '../types/note';
+import { normalizeArticleVisibility } from './articleVisibility';
 
 // Konfigurasi marked agar aman dan mendukung GFM (tabel, strikethrough, task list)
 marked.setOptions({
   gfm: true,
   breaks: true,
 });
-
-const LOCKED_BLOCK_REGEX = /:::locked(?:\{([^}]*)\})?\s*\n([\s\S]*?)\n:::/g;
 
 function parseBlockAttributes(attrString: string | undefined): { id: string; hint: string } {
   const result = {
@@ -25,50 +24,147 @@ function parseBlockAttributes(attrString: string | undefined): { id: string; hin
   return result;
 }
 
+function parseWidgetAttributes(attrString: string | undefined): {
+  id: string;
+  title: string;
+  height: number;
+  schemaType: string;
+} {
+  const result = {
+    id: `widget-${Math.random().toString(36).slice(2, 8)}`,
+    title: 'Alat Interaktif',
+    height: 520,
+    schemaType: 'WebApplication',
+  };
+  if (!attrString) return result;
+
+  const idMatch = attrString.match(/id="([^"]*)"/);
+  const titleMatch = attrString.match(/title="([^"]*)"/);
+  const heightMatch = attrString.match(/height="(\d+)"/);
+  const schemaMatch = attrString.match(/schema="([^"]*)"/);
+
+  if (idMatch?.[1]) result.id = idMatch[1].trim();
+  if (titleMatch?.[1]) result.title = titleMatch[1].trim();
+  if (heightMatch?.[1]) {
+    const parsedH = Number(heightMatch[1]);
+    if (Number.isFinite(parsedH)) {
+      result.height = Math.max(220, Math.min(1600, Math.round(parsedH)));
+    }
+  }
+  if (schemaMatch?.[1]) result.schemaType = schemaMatch[1].trim();
+  return result;
+}
+
 /**
- * Memisahkan Markdown menjadi segmen publik (`markdown`) dan segmen terenkripsi (`locked`).
- * Memastikan blok terenkripsi TIDAK PERNAH diproses sebagai HTML biasa atau masuk ke SEO/JSON-LD.
+ * Memisahkan Markdown menjadi segmen publik (`markdown`), terenkripsi (`locked`),
+ * dan widget interaktif terisolasi (`widget`).
+ * Memastikan blok terenkripsi dan widget TIDAK PERNAH masuk ke prose/excerpt/TOC/SEO teks mentah.
  */
 export function splitContentSegments(contentMd: string): ContentSegment[] {
-  const normalized = contentMd.replace(/\r\n/g, '\n');
+  const normalized = String(contentMd || '').replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
   const segments: ContentSegment[] = [];
-  let lastIndex = 0;
 
-  LOCKED_BLOCK_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null;
+  let mdLines: string[] = [];
+  let activeFenceChar: '`' | '~' | null = null;
+  let activeFenceLen = 0;
 
-  while ((match = LOCKED_BLOCK_REGEX.exec(normalized)) !== null) {
-    const start = match.index;
-    if (start > lastIndex) {
-      const mdPart = normalized.slice(lastIndex, start).trim();
-      if (mdPart) {
-        segments.push({ type: 'markdown', content: mdPart });
+  let activeBlockType: 'locked' | 'widget' | null = null;
+  let activeBlockAttrs = '';
+  let activeBlockRawLines: string[] = [];
+  let activeBlockPayloadLines: string[] = [];
+
+  const flushMarkdown = () => {
+    const mdPart = mdLines.join('\n').trim();
+    if (mdPart) {
+      segments.push({ type: 'markdown', content: mdPart });
+    }
+    mdLines = [];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (activeBlockType) {
+      activeBlockRawLines.push(line);
+      if (/^:::\s*$/.test(trimmed)) {
+        const payload = activeBlockPayloadLines.join('\n').trim();
+        const rawBlock = activeBlockRawLines.join('\n');
+        if (activeBlockType === 'locked') {
+          const attrs = parseBlockAttributes(activeBlockAttrs);
+          const block: LockedBlock = {
+            id: attrs.id,
+            hint: attrs.hint,
+            payload,
+            rawBlock,
+          };
+          segments.push({
+            type: 'locked',
+            content: payload,
+            lockedBlock: block,
+          });
+        } else {
+          const attrs = parseWidgetAttributes(activeBlockAttrs);
+          const block: WidgetBlock = {
+            id: attrs.id,
+            title: attrs.title,
+            height: attrs.height,
+            schemaType: attrs.schemaType,
+            payload,
+            rawBlock,
+          };
+          segments.push({
+            type: 'widget',
+            content: payload,
+            widgetBlock: block,
+          });
+        }
+        activeBlockType = null;
+        activeBlockAttrs = '';
+        activeBlockRawLines = [];
+        activeBlockPayloadLines = [];
+      } else {
+        activeBlockPayloadLines.push(line);
+      }
+      continue;
+    }
+
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const fChar = marker[0] as '`' | '~';
+      if (!activeFenceChar) {
+        activeFenceChar = fChar;
+        activeFenceLen = marker.length;
+      } else if (activeFenceChar === fChar && marker.length >= activeFenceLen && trimmed === marker) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+      }
+      mdLines.push(line);
+      continue;
+    }
+
+    if (!activeFenceChar) {
+      const openerMatch = trimmed.match(/^:::(locked|widget)(?:\{([^}]*)\})?\s*$/);
+      if (openerMatch) {
+        flushMarkdown();
+        activeBlockType = openerMatch[1] as 'locked' | 'widget';
+        activeBlockAttrs = openerMatch[2] || '';
+        activeBlockRawLines = [line];
+        activeBlockPayloadLines = [];
+        continue;
       }
     }
 
-    const attrs = parseBlockAttributes(match[1]);
-    const payload = match[2].trim();
-    const block: LockedBlock = {
-      id: attrs.id,
-      hint: attrs.hint,
-      payload,
-      rawBlock: match[0],
-    };
-    segments.push({
-      type: 'locked',
-      content: payload,
-      lockedBlock: block,
-    });
-
-    lastIndex = LOCKED_BLOCK_REGEX.lastIndex;
+    mdLines.push(line);
   }
 
-  if (lastIndex < normalized.length) {
-    const tail = normalized.slice(lastIndex).trim();
-    if (tail) {
-      segments.push({ type: 'markdown', content: tail });
-    }
+  // Fallback jika ada blok pembuka tanpa penutup ::: agar konten tidak hilang saat mengetik di editor
+  if (activeBlockType) {
+    mdLines.push(...activeBlockRawLines);
   }
+  flushMarkdown();
 
   return segments;
 }
@@ -77,10 +173,51 @@ export function countLockedBlocks(contentMd: string): number {
   return splitContentSegments(contentMd).filter((s) => s.type === 'locked').length;
 }
 
-export function buildLockedBlockMarkup(id: string, hint: string, encryptedPayload: string): string {
-  const safeHint = hint.replace(/"/g, "'").trim() || 'Bagian Terenkripsi';
+export function extractWidgetBlocks(contentMd: string): WidgetBlock[] {
+  return splitContentSegments(contentMd)
+    .filter((s): s is ContentSegment & { widgetBlock: WidgetBlock } => s.type === 'widget' && Boolean(s.widgetBlock))
+    .map((s) => s.widgetBlock);
+}
+
+export function countWidgetBlocks(contentMd: string): number {
+  return extractWidgetBlocks(contentMd).length;
+}
+
+export function buildLockedBlockMarkup(
+  id: string,
+  hint: string,
+  encryptedPayload: string,
+  en = false
+): string {
+  const safeHint = hint.replace(/"/g, "'").trim() || (en ? 'Encrypted Section' : 'Bagian Terenkripsi');
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '') || `sec-${Date.now().toString(36)}`;
   return `:::locked{id="${safeHint ? safeId : 'sec'}" hint="${safeHint}" v="1"}\n${encryptedPayload}\n:::`;
+}
+
+export function buildWidgetBlockMarkup(options: {
+  id?: string;
+  title: string;
+  height?: number;
+  schemaType?: string;
+  htmlCode: string;
+  en?: boolean;
+}): string {
+  const safeTitle =
+    options.title.replace(/["\r\n]/g, "'").trim() ||
+    (options.en ? 'Interactive Tool' : 'Alat Interaktif');
+  const safeId =
+    (options.id || '').replace(/[^a-zA-Z0-9_-]/g, '') || `tool-${Date.now().toString(36)}`;
+  const safeHeight = Math.max(
+    220,
+    Math.min(1600, Math.round(Number(options.height) || 520))
+  );
+  const safeSchema =
+    (options.schemaType || 'WebApplication').replace(/[^a-zA-Z0-9_-]/g, '') || 'WebApplication';
+  const cleanCode = String(options.htmlCode || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/^:::\s*$/gm, ':: :')
+    .trim();
+  return `:::widget{id="${safeId}" title="${safeTitle}" height="${safeHeight}" schema="${safeSchema}"}\n${cleanCode}\n:::`;
 }
 
 /**
@@ -94,6 +231,942 @@ export function renderSafeMarkdownHtml(markdownText: string): string {
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
   });
+}
+
+export interface BodyH1IssueSample {
+  line: number;
+  kind: 'duplicate-leading' | 'extra-h1';
+  syntax: 'markdown-hash' | 'setext-equals' | 'html-h1';
+  text: string;
+}
+
+export interface BodyH1InspectionResult {
+  hasIssues: boolean;
+  duplicateLeadingCount: number;
+  extraH1Count: number;
+  totalH1Count: number;
+  samples: BodyH1IssueSample[];
+}
+
+export interface BodyH1SanitizeResult {
+  contentMd: string;
+  removedLeadingH1: boolean;
+  demotedCount: number;
+  changed: boolean;
+}
+
+function normalizeHeadingTextForCompare(raw: string): string {
+  return String(raw || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[`*_~]+/g, '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isHeadingDuplicateOfArticleTitle(headingText: string, articleTitle: string): boolean {
+  const normH = normalizeHeadingTextForCompare(headingText);
+  const normT = normalizeHeadingTextForCompare(articleTitle);
+  if (!normH || !normT) return false;
+  if (normH === normT) return true;
+  if (normH.length >= 16 && normT.length >= 16) {
+    if (normH.includes(normT) || normT.includes(normH)) return true;
+  }
+  return false;
+}
+
+/**
+ * Memeriksa & memperbaiki heading H1 di dalam body artikel (# tunggal, garis bawah ===,
+ * atau tag HTML <h1>...</h1>) tanpa menyentuh tanda # di dalam blok kode maupun blok :::locked:::.
+ */
+function processBodyHeadingsH1(
+  contentMd: string,
+  articleTitle = ''
+): BodyH1SanitizeResult & { samples: BodyH1IssueSample[]; duplicateLeadingCount: number } {
+  if (!contentMd) {
+    return {
+      contentMd,
+      removedLeadingH1: false,
+      demotedCount: 0,
+      changed: false,
+      samples: [],
+      duplicateLeadingCount: 0,
+    };
+  }
+
+  const normalizedInput = contentMd.replace(/\r\n/g, '\n');
+  const lines = normalizedInput.split('\n');
+  const out: string[] = [];
+  let activeFenceChar: '`' | '~' | null = null;
+  let activeFenceLen = 0;
+  let inLockedBlock = false;
+  let seenBodyContent = false;
+  let removedLeadingH1 = false;
+  let duplicateLeadingCount = 0;
+  let demotedCount = 0;
+  const samples: BodyH1IssueSample[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!activeFenceChar) {
+      if (!inLockedBlock && /^:::(?:locked|widget)(?:\{[^}]*\})?\s*$/.test(trimmed)) {
+        inLockedBlock = true;
+        seenBodyContent = true;
+        out.push(line);
+        continue;
+      }
+      if (inLockedBlock) {
+        out.push(line);
+        if (/^:::\s*$/.test(trimmed)) {
+          inLockedBlock = false;
+        }
+        continue;
+      }
+    }
+
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const fChar = marker[0] as '`' | '~';
+      if (!activeFenceChar) {
+        activeFenceChar = fChar;
+        activeFenceLen = marker.length;
+      } else if (activeFenceChar === fChar && marker.length >= activeFenceLen && trimmed === marker) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+      }
+      seenBodyContent = true;
+      out.push(line);
+      continue;
+    }
+
+    if (activeFenceChar) {
+      out.push(line);
+      continue;
+    }
+
+    if (!trimmed) {
+      if (seenBodyContent || out.length > 0) {
+        out.push(line);
+      }
+      continue;
+    }
+
+    // 1. Markdown ATX single-# heading (`# Judul` -> hapus bila duplikat awal, atau turunkan jadi `## Judul`)
+    const atxH1 = line.match(/^([ \t]{0,3})#(?!#)[ \t]+(.+?)(?:[ \t]+#+)?$/);
+    if (atxH1) {
+      const headingInner = atxH1[2].trim();
+      if (!seenBodyContent && isHeadingDuplicateOfArticleTitle(headingInner, articleTitle)) {
+        removedLeadingH1 = true;
+        duplicateLeadingCount += 1;
+        samples.push({
+          line: i + 1,
+          kind: 'duplicate-leading',
+          syntax: 'markdown-hash',
+          text: headingInner,
+        });
+        continue;
+      }
+      demotedCount += 1;
+      seenBodyContent = true;
+      samples.push({
+        line: i + 1,
+        kind: 'extra-h1',
+        syntax: 'markdown-hash',
+        text: headingInner,
+      });
+      out.push(`${atxH1[1]}## ${headingInner}`);
+      continue;
+    }
+
+    // 2. Setext H1 (`Judul\n====`)
+    const nextLineTrimmed = lines[i + 1]?.trim() || '';
+    if (
+      /^={3,}$/.test(nextLineTrimmed) &&
+      !/^(?:#|>|[-*+]\s|\d+[.)]\s|:::|```|~~~|<h[1-6]\b)/i.test(trimmed)
+    ) {
+      if (!seenBodyContent && isHeadingDuplicateOfArticleTitle(trimmed, articleTitle)) {
+        removedLeadingH1 = true;
+        duplicateLeadingCount += 1;
+        samples.push({
+          line: i + 1,
+          kind: 'duplicate-leading',
+          syntax: 'setext-equals',
+          text: trimmed,
+        });
+        i += 1;
+        continue;
+      }
+      demotedCount += 1;
+      seenBodyContent = true;
+      samples.push({
+        line: i + 1,
+        kind: 'extra-h1',
+        syntax: 'setext-equals',
+        text: trimmed,
+      });
+      out.push(`## ${trimmed}`);
+      i += 1;
+      continue;
+    }
+
+    // 3. Tag HTML <h1>...</h1> (satu baris berdiri sendiri, multi-baris, maupun inline)
+    if (/<h1(?:\s[^>]*)?>/i.test(line)) {
+      const standaloneHtmlH1 = trimmed.match(/^<h1(?:\s[^>]*)?>([\s\S]*?)<\/h1>$/i);
+      if (standaloneHtmlH1) {
+        const innerText = standaloneHtmlH1[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!seenBodyContent && innerText && isHeadingDuplicateOfArticleTitle(innerText, articleTitle)) {
+          removedLeadingH1 = true;
+          duplicateLeadingCount += 1;
+          samples.push({
+            line: i + 1,
+            kind: 'duplicate-leading',
+            syntax: 'html-h1',
+            text: innerText,
+          });
+          continue;
+        }
+        demotedCount += 1;
+        seenBodyContent = true;
+        samples.push({
+          line: i + 1,
+          kind: 'extra-h1',
+          syntax: 'html-h1',
+          text: innerText || standaloneHtmlH1[1].trim(),
+        });
+        out.push(`## ${innerText || standaloneHtmlH1[1].trim()}`);
+        continue;
+      }
+
+      // Tangani blok <h1> multi-baris atau tag <h1> inline
+      if (!/<\/h1>/i.test(line)) {
+        // Multi-line <h1>...\n...</h1>
+        let endIdx = i;
+        while (endIdx + 1 < lines.length && !/<\/h1>/i.test(lines[endIdx])) {
+          endIdx += 1;
+        }
+        if (endIdx > i && /<\/h1>/i.test(lines[endIdx])) {
+          const combinedRaw = lines.slice(i, endIdx + 1).join(' ');
+          const multiMatch = combinedRaw.trim().match(/^<h1(?:\s[^>]*)?>([\s\S]*?)<\/h1>$/i);
+          if (multiMatch) {
+            const innerText = multiMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!seenBodyContent && innerText && isHeadingDuplicateOfArticleTitle(innerText, articleTitle)) {
+              removedLeadingH1 = true;
+              duplicateLeadingCount += 1;
+              samples.push({
+                line: i + 1,
+                kind: 'duplicate-leading',
+                syntax: 'html-h1',
+                text: innerText,
+              });
+              i = endIdx;
+              continue;
+            }
+            demotedCount += 1;
+            seenBodyContent = true;
+            samples.push({
+              line: i + 1,
+              kind: 'extra-h1',
+              syntax: 'html-h1',
+              text: innerText || multiMatch[1].trim(),
+            });
+            out.push(`## ${innerText || multiMatch[1].trim()}`);
+            i = endIdx;
+            continue;
+          }
+        }
+      }
+
+      const replacedLine = line
+        .replace(/<h1(\b[^>]*)?>/gi, '<h2$1>')
+        .replace(/<\/h1>/gi, '</h2>');
+      if (replacedLine !== line) {
+        const strippedText = line.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        demotedCount += 1;
+        samples.push({
+          line: i + 1,
+          kind: 'extra-h1',
+          syntax: 'html-h1',
+          text: strippedText || '<h1>',
+        });
+      }
+      seenBodyContent = true;
+      out.push(replacedLine);
+      continue;
+    }
+
+    seenBodyContent = true;
+    out.push(line);
+  }
+
+  const nextContent = out.join('\n').replace(/^\n+/, '').trim();
+  const changed = removedLeadingH1 || demotedCount > 0;
+  return {
+    contentMd: changed ? nextContent : contentMd,
+    removedLeadingH1,
+    demotedCount,
+    changed,
+    samples,
+    duplicateLeadingCount,
+  };
+}
+
+export function inspectBodyHeadingsH1(
+  contentMd: string,
+  articleTitle = ''
+): BodyH1InspectionResult {
+  const res = processBodyHeadingsH1(contentMd, articleTitle);
+  return {
+    hasIssues: res.duplicateLeadingCount > 0 || res.demotedCount > 0,
+    duplicateLeadingCount: res.duplicateLeadingCount,
+    extraH1Count: res.demotedCount,
+    totalH1Count: res.duplicateLeadingCount + res.demotedCount,
+    samples: res.samples.slice(0, 6),
+  };
+}
+
+export function sanitizeBodyHeadingsH1(
+  contentMd: string,
+  articleTitle = ''
+): BodyH1SanitizeResult {
+  const res = processBodyHeadingsH1(contentMd, articleTitle);
+  return {
+    contentMd: res.contentMd,
+    removedLeadingH1: res.removedLeadingH1,
+    demotedCount: res.demotedCount,
+    changed: res.changed,
+  };
+}
+
+/**
+ * Membagi HTML artikel yang sudah disanitasi menjadi dua bagian di tengah-tengah blok
+ * untuk penempatan iklan In-Article tanpa memutus paragraf dari heading-nya.
+ * Mengembalikan null jika artikel terlalu pendek (< 4 blok elemen).
+ */
+export function splitHtmlForMidArticleAd(
+  safeHtml: string
+): { beforeHtml: string; afterHtml: string } | null {
+  if (!safeHtml || typeof DOMParser === 'undefined') return null;
+
+  const doc = new DOMParser().parseFromString(safeHtml, 'text/html');
+  const blocks = Array.from(doc.body.children);
+  if (blocks.length < 4) return null;
+
+  let splitIdx = Math.floor(blocks.length / 2);
+  const isHeading = (el: Element | undefined) =>
+    Boolean(el && /^H[1-6]$/.test(el.tagName));
+
+  if (isHeading(blocks[splitIdx - 1])) {
+    if (splitIdx - 1 >= 2) {
+      splitIdx -= 1;
+    } else if (splitIdx + 1 <= blocks.length - 2) {
+      splitIdx += 1;
+    } else {
+      return null;
+    }
+  }
+
+  if (splitIdx < 2 || splitIdx >= blocks.length - 1) return null;
+
+  const beforeHtml = blocks
+    .slice(0, splitIdx)
+    .map((el) => el.outerHTML)
+    .join('\n');
+  const afterHtml = blocks
+    .slice(splitIdx)
+    .map((el) => el.outerHTML)
+    .join('\n');
+
+  if (!beforeHtml || !afterHtml) return null;
+  return { beforeHtml, afterHtml };
+}
+
+export interface MidArticleChunk {
+  html: string;
+  insertAfter?: 'related' | 'midAd';
+}
+
+/**
+ * Membagi HTML artikel menjadi beberapa potongan untuk menyisipkan box "Baca Juga :"
+ * dan/atau slot iklan Mid-Article secara terpisah di tengah perjalanan baca tanpa memutus heading.
+ */
+export function splitHtmlForMidArticleInsertions(
+  safeHtml: string,
+  options: { wantInlineRelated: boolean; wantMidAd: boolean }
+): MidArticleChunk[] | null {
+  const { wantInlineRelated, wantMidAd } = options;
+  if ((!wantInlineRelated && !wantMidAd) || !safeHtml || typeof DOMParser === 'undefined') {
+    return null;
+  }
+
+  const doc = new DOMParser().parseFromString(safeHtml, 'text/html');
+  const blocks = Array.from(doc.body.children);
+  const total = blocks.length;
+  if (total < 3) return null;
+
+  const isHeading = (el: Element | undefined) =>
+    Boolean(el && /^H[1-6]$/.test(el.tagName));
+
+  const isSafeSplit = (idx: number, minAfter = 1): boolean => {
+    if (idx < 2 || idx > total - minAfter) return false;
+    if (isHeading(blocks[idx - 1])) return false;
+    if (idx === total - 1 && isHeading(blocks[idx])) return false;
+    return true;
+  };
+
+  const findNearestSafeSplit = (
+    targetIdx: number,
+    minIdx: number,
+    maxIdx: number,
+    minAfter = 1
+  ): number | null => {
+    let best: number | null = null;
+    let bestDist = Infinity;
+    for (let i = Math.max(2, minIdx); i <= Math.min(total - minAfter, maxIdx); i++) {
+      if (!isSafeSplit(i, minAfter)) continue;
+      const dist = Math.abs(i - targetIdx);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const sliceHtml = (start: number, end: number) =>
+    blocks
+      .slice(start, end)
+      .map((el) => el.outerHTML)
+      .join('\n');
+
+  if (wantInlineRelated && wantMidAd && total >= 5) {
+    const firstIdx = findNearestSafeSplit(Math.round(total * 0.36), 2, total - 3, 2);
+    const secondIdx =
+      firstIdx !== null
+        ? findNearestSafeSplit(Math.round(total * 0.68), firstIdx + 2, total - 1, 1)
+        : null;
+
+    if (firstIdx !== null && secondIdx !== null) {
+      const p1 = sliceHtml(0, firstIdx);
+      const p2 = sliceHtml(firstIdx, secondIdx);
+      const p3 = sliceHtml(secondIdx, total);
+      if (p1 && p2 && p3) {
+        return [
+          { html: p1, insertAfter: 'related' },
+          { html: p2, insertAfter: 'midAd' },
+          { html: p3 },
+        ];
+      }
+    }
+  }
+
+  // Kasus 1 sisipan utama (atau artikel 4 blok yang memakai 1 titik tengah)
+  if (wantMidAd && !wantInlineRelated) {
+    if (total < 4) return null;
+    const midIdx = findNearestSafeSplit(Math.floor(total / 2), 2, total - 1, 1);
+    if (midIdx === null) return null;
+    const p1 = sliceHtml(0, midIdx);
+    const p2 = sliceHtml(midIdx, total);
+    if (!p1 || !p2) return null;
+    return [{ html: p1, insertAfter: 'midAd' }, { html: p2 }];
+  }
+
+  if (wantInlineRelated) {
+    const minAfter = total >= 4 ? 2 : 1;
+    let relIdx = findNearestSafeSplit(Math.round(total * 0.48), 2, total - minAfter, minAfter);
+    if (relIdx === null && total >= 4) {
+      relIdx = findNearestSafeSplit(Math.round(total * 0.48), 2, total - 1, 1);
+    }
+    if (relIdx === null) return null;
+    const p1 = sliceHtml(0, relIdx);
+    const p2 = sliceHtml(relIdx, total);
+    if (!p1 || !p2) return null;
+    return [{ html: p1, insertAfter: 'related' }, { html: p2 }];
+  }
+
+  return null;
+}
+
+export type ArticleTocTag =
+  | 'h2'
+  | 'h3'
+  | 'h4'
+  | 'h5'
+  | 'h6'
+  | 'blockquote'
+  | 'p'
+  | 'li'
+  | 'b'
+  | 'strong'
+  | 'em';
+
+export interface ArticleTocItem {
+  id: string;
+  text: string;
+  tag: ArticleTocTag;
+  level: 0 | 1 | 2 | 3 | 4;
+  isQuote: boolean;
+}
+
+function clampTocPreviewText(raw: string, maxLen: number): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= maxLen) return clean;
+
+  const limit = Math.max(16, maxLen - 1);
+  const sliced = clean.slice(0, limit).trimEnd();
+  const lastSpace = sliced.lastIndexOf(' ');
+  const wordBounded =
+    lastSpace >= Math.floor(limit * 0.45) ? sliced.slice(0, lastSpace) : sliced;
+  const rtrimmed = wordBounded
+    .replace(/[\s.,;:!?/\\\-–—([{"'`‘“]+$/u, '')
+    .trimEnd();
+
+  return `${rtrimmed || sliced.trimEnd()}…`;
+}
+
+function hasLeadInColon(raw: string): boolean {
+  const rtrimmed = raw.replace(/\s+/g, ' ').trimEnd();
+  if (!rtrimmed) return false;
+  const withoutUrlsAndTimes = rtrimmed
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, '');
+  return withoutUrlsAndTimes.includes(':');
+}
+
+function extractDirectLiText(liEl: Element): string {
+  const clone = liEl.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('ul, ol, pre').forEach((sub) => sub.remove());
+  return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+function allocateUniqueAnchorId(
+  el: Element,
+  baseText: string,
+  prefix: string,
+  fallbackLabel: string,
+  usedIds: Set<string>,
+  countFallback: number
+): string {
+  const existingId = (el.getAttribute('id') || '').trim();
+  let baseId = existingId && !usedIds.has(existingId) ? existingId : '';
+  if (!baseId) {
+    const slugged = slugifyTitle(baseText);
+    if (slugged) {
+      baseId = prefix ? `${prefix}-${slugged}` : slugged;
+    } else {
+      baseId = `${fallbackLabel}-${countFallback}`;
+    }
+  }
+  let uniqueId = baseId;
+  let suffix = 2;
+  while (usedIds.has(uniqueId)) {
+    uniqueId = `${baseId}-${suffix}`;
+    suffix += 1;
+  }
+  usedIds.add(uniqueId);
+  el.setAttribute('id', uniqueId);
+  return uniqueId;
+}
+
+function endsWithLeadInColon(raw: string): boolean {
+  const rtrimmed = raw.replace(/\s+/g, ' ').trimEnd();
+  if (!rtrimmed) return false;
+  const withoutUrlsAndTimes = rtrimmed
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, '');
+  return /:\s*$/.test(withoutUrlsAndTimes);
+}
+
+interface DomEmphasizedSubPoint {
+  el: Element;
+  tag: 'b' | 'strong' | 'em';
+  seed: string;
+}
+
+function splitParagraphIntoLineRuns(pEl: Element): ChildNode[][] {
+  const runs: ChildNode[][] = [];
+  let current: ChildNode[] = [];
+
+  for (const child of Array.from(pEl.childNodes)) {
+    if (child.nodeType === 1 && (child as Element).tagName.toLowerCase() === 'br') {
+      if (current.some((n) => n.nodeType === 1 || (n.nodeType === 3 && (n.textContent || '').trim()))) {
+        runs.push(current);
+      }
+      current = [];
+    } else {
+      current.push(child);
+    }
+  }
+
+  if (current.some((n) => n.nodeType === 1 || (n.nodeType === 3 && (n.textContent || '').trim()))) {
+    runs.push(current);
+  }
+
+  return runs;
+}
+
+function extractEmphasizedSubPointFromDomRun(
+  runNodes: ChildNode[]
+): DomEmphasizedSubPoint | null {
+  let idx = 0;
+  while (idx < runNodes.length) {
+    const node = runNodes[idx];
+    if (node.nodeType === 8) {
+      idx += 1;
+      continue;
+    }
+    if (node.nodeType === 3 && !(node.textContent || '').trim()) {
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+  if (idx >= runNodes.length) return null;
+
+  const firstNode = runNodes[idx];
+  if (firstNode.nodeType !== 1) return null;
+  const firstEl = firstNode as Element;
+  const tagLower = firstEl.tagName.toLowerCase();
+  if (tagLower !== 'b' && tagLower !== 'strong' && tagLower !== 'em') {
+    return null;
+  }
+
+  const rawTagText = (firstEl.textContent || '').replace(/\s+/g, ' ').trim();
+  if (!rawTagText) return null;
+
+  const withoutUrlsAndTimes = rawTagText
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, '');
+  const colonInside = /:\s*$/.test(withoutUrlsAndTimes);
+
+  let colonOutside = false;
+  if (!colonInside) {
+    for (let j = idx + 1; j < runNodes.length; j += 1) {
+      const nextNode = runNodes[j];
+      if (nextNode.nodeType === 8) continue;
+      if (nextNode.nodeType === 3) {
+        const txt = nextNode.textContent || '';
+        if (!txt) continue;
+        colonOutside = /^\s*:/.test(txt);
+        break;
+      }
+      break;
+    }
+  }
+
+  if (!colonInside && !colonOutside) return null;
+
+  const seed = rawTagText.replace(/[:\s]+$/u, '').trimEnd();
+  if (!seed || seed.length > 140) return null;
+
+  return {
+    el: firstEl,
+    tag: tagLower as 'b' | 'strong' | 'em',
+    seed,
+  };
+}
+
+/**
+ * Mengekstrak daftar anchor otomatis dari elemen H2–H6, Blockquote,
+ * paragraf pembuka (<p>) yang memuat tanda ":" diikuti daftar <ul><li>...</li></ul>,
+ * serta tag <b>... :</b>, <strong> (**... :**), dan <em> (*... :*) sebagai sub pokok pikiran
+ * pada HTML publik yang sudah disanitasi DOMPurify.
+ */
+export function injectTocAnchorsAndCollect(
+  safeHtml: string,
+  usedIds: Set<string>
+): { html: string; items: ArticleTocItem[] } {
+  if (!safeHtml || typeof DOMParser === 'undefined') {
+    return { html: safeHtml, items: [] };
+  }
+
+  const doc = new DOMParser().parseFromString(safeHtml, 'text/html');
+  const nodes = Array.from(doc.body.querySelectorAll('h2, h3, h4, h5, h6, blockquote, p, hr'));
+  if (nodes.length === 0) {
+    return { html: safeHtml, items: [] };
+  }
+
+  const items: ArticleTocItem[] = [];
+  let currentHeadingDepth: 0 | 1 | 2 | 3 | 4 = 0;
+  let hasHeadingSeen = false;
+  let activeLeadInLevel: 0 | 1 | 2 | 3 | null = null;
+
+  for (const el of nodes) {
+    const rawTag = el.tagName.toLowerCase();
+
+    if (rawTag === 'hr') {
+      activeLeadInLevel = null;
+      continue;
+    }
+
+    const tagLower = rawTag as ArticleTocTag;
+
+    // Lewati blockquote bersarang di dalam blockquote lain agar tidak ganda
+    if (tagLower === 'blockquote' && el.parentElement?.closest('blockquote')) {
+      continue;
+    }
+
+    if (tagLower === 'p') {
+      // Hanya proses <p> di alur artikel utama
+      if (el.closest('li, blockquote, td, th, pre')) {
+        continue;
+      }
+
+      const runs = splitParagraphIntoLineRuns(el);
+      const subPoints = runs.map((run) => extractEmphasizedSubPointFromDomRun(run));
+      const hasSubPoints = subPoints.some(Boolean);
+      const nextEl = el.nextElementSibling;
+
+      // Kasus 1: Paragraf lead-in + <ul><li>...</li></ul>
+      if (!hasSubPoints && nextEl && nextEl.tagName.toLowerCase() === 'ul') {
+        const rawP = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!rawP || !hasLeadInColon(rawP)) {
+          continue;
+        }
+
+        const rtrimmedPSeed = rawP.replace(/[:\s]+$/u, '').trimEnd() || rawP;
+        const pPreviewText = clampTocPreviewText(rtrimmedPSeed, 72);
+        if (!pPreviewText) continue;
+
+        const directLis = Array.from(nextEl.children).filter(
+          (child) => child.tagName.toLowerCase() === 'li'
+        );
+        if (directLis.length === 0) {
+          continue;
+        }
+
+        const pLevel = (
+          hasHeadingSeen ? Math.min(3, currentHeadingDepth + 1) : 0
+        ) as 0 | 1 | 2 | 3 | 4;
+
+        const pId = allocateUniqueAnchorId(
+          el,
+          rtrimmedPSeed.split(/\s+/).slice(0, 8).join(' '),
+          '',
+          'section',
+          usedIds,
+          items.length + 1
+        );
+
+        items.push({
+          id: pId,
+          text: pPreviewText,
+          tag: 'p',
+          level: pLevel,
+          isQuote: false,
+        });
+
+        const liLevel = Math.min(4, pLevel + 1) as 0 | 1 | 2 | 3 | 4;
+        for (const liEl of directLis) {
+          const rawLi = extractDirectLiText(liEl);
+          if (!rawLi) continue;
+          const rtrimmedLiSeed = rawLi.replace(/[:\s]+$/u, '').trimEnd() || rawLi;
+          const liPreviewText = clampTocPreviewText(rtrimmedLiSeed, 64);
+          if (!liPreviewText) continue;
+
+          const liId = allocateUniqueAnchorId(
+            liEl,
+            rtrimmedLiSeed.split(/\s+/).slice(0, 7).join(' '),
+            '',
+            'item',
+            usedIds,
+            items.length + 1
+          );
+
+          items.push({
+            id: liId,
+            text: liPreviewText,
+            tag: 'li',
+            level: liLevel,
+            isQuote: false,
+          });
+        }
+        activeLeadInLevel = null;
+        continue;
+      }
+
+      // Kasus 2: Paragraf lead-in berakhiran ":" diikuti <p> bersub-pokok <b> / **... :** / *... :*
+      if (!hasSubPoints && nextEl && nextEl.tagName.toLowerCase() === 'p') {
+        const rawP = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (rawP && endsWithLeadInColon(rawP)) {
+          const nextRuns = splitParagraphIntoLineRuns(nextEl);
+          if (nextRuns.length > 0 && extractEmphasizedSubPointFromDomRun(nextRuns[0])) {
+            const rtrimmedPSeed = rawP.replace(/[:\s]+$/u, '').trimEnd() || rawP;
+            const pPreviewText = clampTocPreviewText(rtrimmedPSeed, 72);
+            if (pPreviewText) {
+              const pLevel = (
+                hasHeadingSeen ? Math.min(3, currentHeadingDepth + 1) : 0
+              ) as 0 | 1 | 2 | 3;
+
+              const pId = allocateUniqueAnchorId(
+                el,
+                rtrimmedPSeed.split(/\s+/).slice(0, 8).join(' '),
+                '',
+                'section',
+                usedIds,
+                items.length + 1
+              );
+
+              items.push({
+                id: pId,
+                text: pPreviewText,
+                tag: 'p',
+                level: pLevel,
+                isQuote: false,
+              });
+              activeLeadInLevel = pLevel;
+            }
+          }
+        }
+        continue;
+      }
+
+      // Kasus 3: Di dalam <p> terdapat satu atau lebih baris <b>... :</b>, **... :**, atau *... :*
+      if (hasSubPoints) {
+        for (let rIdx = 0; rIdx < runs.length; rIdx += 1) {
+          const sub = subPoints[rIdx];
+          if (rIdx === 0 && !sub && runs.length > 1 && subPoints[1]) {
+            const firstLineText = runs[0]
+              .map((n) => n.textContent || '')
+              .join('')
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (firstLineText && endsWithLeadInColon(firstLineText)) {
+              const rtrimmedPSeed = firstLineText.replace(/[:\s]+$/u, '').trimEnd() || firstLineText;
+              const pPreviewText = clampTocPreviewText(rtrimmedPSeed, 72);
+              if (pPreviewText) {
+                const pLevel = (
+                  hasHeadingSeen ? Math.min(3, currentHeadingDepth + 1) : 0
+                ) as 0 | 1 | 2 | 3;
+
+                const pId = allocateUniqueAnchorId(
+                  el,
+                  rtrimmedPSeed.split(/\s+/).slice(0, 8).join(' '),
+                  '',
+                  'section',
+                  usedIds,
+                  items.length + 1
+                );
+
+                items.push({
+                  id: pId,
+                  text: pPreviewText,
+                  tag: 'p',
+                  level: pLevel,
+                  isQuote: false,
+                });
+                activeLeadInLevel = pLevel;
+              }
+            }
+          }
+
+          if (sub) {
+            const subLevel = (
+              activeLeadInLevel !== null
+                ? Math.min(4, activeLeadInLevel + 1)
+                : hasHeadingSeen
+                ? Math.min(4, currentHeadingDepth + 1)
+                : 0
+            ) as 0 | 1 | 2 | 3 | 4;
+
+            const previewText = clampTocPreviewText(sub.seed, 64);
+            if (!previewText) continue;
+
+            const subId = allocateUniqueAnchorId(
+              sub.el,
+              sub.seed.split(/\s+/).slice(0, 7).join(' '),
+              '',
+              'item',
+              usedIds,
+              items.length + 1
+            );
+
+            items.push({
+              id: subId,
+              text: previewText,
+              tag: sub.tag,
+              level: subLevel,
+              isQuote: false,
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!rawText) continue;
+
+    const isQuote = tagLower === 'blockquote';
+    const previewText = clampTocPreviewText(rawText, isQuote ? 64 : 72);
+    if (!previewText) continue;
+
+    activeLeadInLevel = null;
+
+    let level: 0 | 1 | 2 | 3 | 4 = 0;
+    if (isQuote) {
+      level = Math.min(2, currentHeadingDepth) as 0 | 1 | 2;
+    } else {
+      const hNum = Number(tagLower.slice(1));
+      const depth = Math.max(0, Math.min(4, hNum - 2)) as 0 | 1 | 2 | 3 | 4;
+      level = depth;
+      currentHeadingDepth = depth;
+      hasHeadingSeen = true;
+    }
+
+    const uniqueId = allocateUniqueAnchorId(
+      el,
+      isQuote ? rawText.split(/\s+/).slice(0, 7).join(' ') : rawText,
+      isQuote ? 'quote' : '',
+      isQuote ? 'quote' : 'section',
+      usedIds,
+      items.length + 1
+    );
+
+    items.push({
+      id: uniqueId,
+      text: previewText,
+      tag: tagLower,
+      level,
+      isQuote,
+    });
+  }
+
+  return {
+    html: doc.body.innerHTML,
+    items,
+  };
+}
+
+/**
+ * Mengekstrak daftar TOC HANYA dari segmen Markdown publik dengan urutan ID anchor
+ * identik seperti tampilan artikel — digunakan untuk pengayaan JSON-LD & metadata SEO.
+ */
+export function extractPublicTocItemsFromNote(
+  contentMd: string,
+  articleTitle = ''
+): ArticleTocItem[] {
+  if (!contentMd || typeof DOMParser === 'undefined') return [];
+  const safeBody = sanitizeBodyHeadingsH1(contentMd, articleTitle).contentMd;
+  const usedIds = new Set<string>();
+  const collected: ArticleTocItem[] = [];
+  for (const seg of splitContentSegments(safeBody)) {
+    if (seg.type !== 'markdown') continue;
+    const safeHtml = renderSafeMarkdownHtml(seg.content);
+    const anchored = injectTocAnchorsAndCollect(safeHtml, usedIds);
+    if (anchored.items.length > 0) {
+      collected.push(...anchored.items);
+    }
+  }
+  return collected;
 }
 
 /**
@@ -123,6 +1196,63 @@ export function calculateReadingTime(contentMd: string): number {
   const publicText = extractPublicExcerpt(contentMd, 50_000);
   const words = publicText.split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.ceil(words / 200));
+}
+
+/**
+ * Mengambil N kalimat acak HANYA dari konten publik sebuah catatan (blok :::locked::: dan blok kode dibuang).
+ */
+export function extractRandomPublicSentences(
+  note: Pick<Note, 'contentMd' | 'summary' | 'title'>,
+  maxSentences = 3
+): string[] {
+  const publicParts = splitContentSegments(note.contentMd || '')
+    .filter((seg) => seg.type === 'markdown')
+    .map((seg) => seg.content)
+    .join('\n\n');
+
+  const cleaned = publicParts
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/^#{1,6}\s+.*$/gm, ' ')
+    .replace(/^\s*(?:[-*+]\s+|\d+\.\s+|>\s*)/gm, '')
+    .replace(/[*_~]/g, '')
+    .replace(/\r\n/g, '\n');
+
+  const rawChunks = cleaned
+    .split(/\n{2,}/)
+    .flatMap((block) =>
+      block
+        .replace(/\n+/g, ' ')
+        .split(/(?<=[.!?])\s+/)
+    )
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length >= 25 && !/^https?:\/\/\S+$/i.test(s));
+
+  const fallbackChunks =
+    rawChunks.length > 0
+      ? rawChunks
+      : (note.summary || note.title || '')
+          .split(/(?<=[.!?])\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+  if (fallbackChunks.length <= maxSentences) {
+    return fallbackChunks;
+  }
+
+  const indices = fallbackChunks.map((_, idx) => idx);
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
+  }
+
+  return indices
+    .slice(0, maxSentences)
+    .sort((a, b) => a - b)
+    .map((idx) => fallbackChunks[idx]);
 }
 
 const TAG_STOPWORDS = new Set([
@@ -180,7 +1310,8 @@ export function suggestSmartTagsFromContent(
   title: string,
   contentMd: string,
   maxTags = 3,
-  preferredSiteTags: string[] = []
+  preferredSiteTags: string[] = [],
+  en = false
 ): string[] {
   const publicMd = splitContentSegments(contentMd || '')
     .filter((seg) => seg.type === 'markdown')
@@ -291,7 +1422,7 @@ export function suggestSmartTagsFromContent(
   }
 
   if (picked.length === 0) {
-    return ['catatan'];
+    return [en ? 'notes' : 'catatan'];
   }
   return picked.slice(0, maxTags);
 }
@@ -404,10 +1535,10 @@ export function extractFirstPublicImage(contentMd: string): string | null {
 }
 
 export function extractNoteThumbnail(note: Pick<Note, 'coverImage' | 'contentMd'>): string | null {
-  const inlineImg = extractFirstPublicImage(note.contentMd);
-  if (inlineImg) return inlineImg;
   const cover = note.coverImage?.trim();
   if (cover && isSafeThumbnailSrc(cover)) return cover;
+  const inlineImg = extractFirstPublicImage(note.contentMd);
+  if (inlineImg) return inlineImg;
   return null;
 }
 
@@ -455,7 +1586,11 @@ export function pickBestFeaturedImage(
 /**
  * Parser & Serializer Markdown + YAML Frontmatter untuk Mode A (GitHub Repo Only)
  */
-export function parseMarkdownWithFrontmatter(rawFile: string, fallbackSlug = ''): Note {
+export function parseMarkdownWithFrontmatter(
+  rawFile: string,
+  fallbackSlug = '',
+  en = false
+): Note {
   const normalized = rawFile.replace(/\r\n/g, '\n');
   const fmMatch = normalized.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
 
@@ -496,11 +1631,27 @@ export function parseMarkdownWithFrontmatter(rawFile: string, fallbackSlug = '')
     }
   }
 
-  const title = meta.title || fallbackSlug || 'Catatan Tanpa Judul';
+  const title = meta.title || fallbackSlug || (en ? 'Untitled Note' : 'Catatan Tanpa Judul');
   const slug = meta.slug || fallbackSlug || slugifyTitle(title);
   const status: NoteStatus = meta.status === 'draft' ? 'draft' : 'published';
   const lockedCount = countLockedBlocks(body);
   const now = new Date().toISOString();
+
+  const coverDisplayMode =
+    meta.coverDisplayMode === 'card-og-only' ? 'card-og-only' : 'poster';
+  const coverSource =
+    meta.coverSource === 'generated' ||
+    meta.coverSource === 'manual' ||
+    meta.coverSource === 'inline'
+      ? meta.coverSource
+      : undefined;
+
+  const visibility = normalizeArticleVisibility({
+    comments: meta.visibilityComments,
+    toc: meta.visibilityToc,
+    related: meta.visibilityRelated,
+    affiliate: meta.visibilityAffiliate,
+  });
 
   return {
     id: meta.id || slug,
@@ -513,6 +1664,9 @@ export function parseMarkdownWithFrontmatter(rawFile: string, fallbackSlug = '')
     hasLockedBlocks: lockedCount > 0,
     lockedCount,
     coverImage: meta.coverImage || undefined,
+    coverDisplayMode: meta.coverImage ? coverDisplayMode : undefined,
+    coverSource: meta.coverImage ? coverSource : undefined,
+    ...(visibility ? { visibility } : {}),
     author: meta.author || 'Developer Owner',
     readingTimeMin: Number(meta.readingTimeMin) || calculateReadingTime(body),
     createdAt: meta.createdAt || now,
@@ -543,6 +1697,26 @@ export function serializeNoteToMarkdown(note: Note): string {
 
   if (note.coverImage) {
     lines.push(`coverImage: "${esc(note.coverImage)}"`);
+    if (note.coverDisplayMode === 'card-og-only') {
+      lines.push(`coverDisplayMode: "card-og-only"`);
+    }
+    if (note.coverSource) {
+      lines.push(`coverSource: "${note.coverSource}"`);
+    }
+  }
+
+  const normalizedVisibility = normalizeArticleVisibility(note.visibility);
+  if (normalizedVisibility?.comments) {
+    lines.push(`visibilityComments: "${normalizedVisibility.comments}"`);
+  }
+  if (normalizedVisibility?.toc) {
+    lines.push(`visibilityToc: "${normalizedVisibility.toc}"`);
+  }
+  if (normalizedVisibility?.related) {
+    lines.push(`visibilityRelated: "${normalizedVisibility.related}"`);
+  }
+  if (normalizedVisibility?.affiliate) {
+    lines.push(`visibilityAffiliate: "${normalizedVisibility.affiliate}"`);
   }
 
   lines.push('---', '', note.contentMd.trim(), '');

@@ -14,7 +14,7 @@ mind-log/
 ├── public/
 │   ├── 404.html                    # Fallback SPA routing khusus GitHub Pages
 │   ├── ads.txt                     # Template deklarasi Authorized Digital Sellers Google AdSense
-│   ├── config.js                   # File konfigurasi pusat (Mode A/B, branding, palet, paginasi, SEO, AdSense)
+│   ├── config.js                   # File konfigurasi pusat (atau bootstrap minimal 6 baris untuk Mode B D1)
 │   ├── robots.txt                  # Aturan crawler Googlebot/Bingbot
 │   └── sitemap.xml                 # Peta situs awal (beranda, 5 halaman legal, dan catatan publik)
 ├── scripts/
@@ -56,8 +56,8 @@ mind-log/
 ├── index.html                      # Kerangka HTML utama, Google Fonts, pemuat public/config.js, & anti-FOUC tema/palet
 ├── metadata.json                   # Metadata identitas aplikasi
 ├── package.json                    # Daftar dependensi (marked, dompurify, lucide-react, React, Vite, Tailwind)
-├── schema.sql                      # Skema tabel SQLite Cloudflare D1 (notes, images, page_views, auth_rate_limits)
-├── worker.js                       # Cloudflare Worker API lengkap (CRUD, anti-brute-force rate limit, anti-flood DDoS L7, sitemap)
+├── schema.sql                      # Skema 5 tabel SQLite Cloudflare D1 (notes, images, page_views, auth_rate_limits, site_config)
+├── worker.js                       # Cloudflare Worker API lengkap (CRUD, config live D1, anti-brute-force, anti-flood, sitemap, ads.txt)
 ├── vite.config.ts                  # Konfigurasi bundler Vite (relative base './' agar kompatibel GitHub Pages)
 ├── doku.md                         # Dokumentasi teknis & changelog (file ini)
 └── doku.install.md                 # Panduan instalasi & deploy ramah pemula (langkah demi langkah)
@@ -144,12 +144,66 @@ Karena aturan GitHub tidak mengizinkan *fork* repo milik akun sendiri dan *fork*
 2. **Metode 2 — 1 Repo Public + Database Privat (Mode B):** Pertahankan 1 repo *Public* untuk kode frontend, sementara seluruh catatan, gambar WebP, dan blok tergembok disimpan di **Cloudflare D1** privat.
 - Pada kedua metode, segmen `:::locked:::` (`ENC_V1:...`) tetap terenkripsi **AES-GCM 256-bit** dengan kunci di luar repositori; pastikan token **GitHub PAT** dan **`ADMIN_SECRET`** tidak pernah di-*commit* ke `public/config.js`.
 
+### G. Perlakuan `public/config.js` pada Proyek Open Source & Saat Repo Di-Fork
+
+File `public/config.js` adalah berkas JavaScript statis yang di-*bundle*/disalin langsung ke `dist/config.js` dan dimuat di `<head>` (`index.html`) sebagai `window.DEVLOG_CONFIG`. Karena sifatnya sebagai berkas statis di dalam repositori Git, **orang lain yang melakukan *fork* atau *clone* akan mewarisi isi `public/config.js` apa adanya sesuai kondisi terakhir di repositori asal**.
+
+#### 1. Apakah `public/config.js` Bisa Otomatis Menyesuaikan Konteks Orang Lain?
+
+**Sebagian kecil BISA otomatis (khusus untuk field yang dikosongkan `""`), namun sebagian besar TIDAK BISA otomatis penuh tanpa penyesuaian dari pemilik *fork*:**
+
+| Kelompok Field di `public/config.js` | Status Penyesuaian Otomatis | Penjelasan Teknis (`src/lib/config.ts` & `src/lib/storage/adapter.ts`) |
+| :--- | :--- | :--- |
+| `site.baseUrl` | **Otomatis (jika `""`)** | Jika bernilai `""`, otomatis mendeteksi `window.location.origin` (termasuk subpath `username.github.io/nama-repo` pada GitHub Pages). Jika sudah diisi domain tertentu, domain itu yang dipakai. |
+| `adsense.contactEmail`, `adsense.contactPhone`, `adsense.legalEntityName` | **Otomatis (jika `""`)** | Jika `contactEmail` kosong `""`, dibentuk otomatis menjadi `halo@<domain-aktif>` (atau `redaksi@mindlog.example.com` di localhost/github.io/pages.dev). Jika `contactPhone` kosong, mengambil `site.footerWhatsapp`. Jika `legalEntityName` kosong, membentuk `"<site.title> (<site.author>)"`. **Jika sudah terisi nilai pemilik asal, tidak akan ditimpa otomatis.** |
+| Teks *boilerplate* (`heroTitle`, `description`, `aboutBio`, `contactNote`) | **Otomatis bahasa saja (jika masih default)** | `resolveLocalizedBoilerplate()` menukar teks ke `id-ID`/`en-US` hanya jika nilainya sama persis dengan konstanta default di `src/lib/i18n.ts`. Jika sudah dikustomisasi pemilik asal, teks tersebut ikut terbawa ke repo hasil *fork*. |
+| `storageMode`, `d1.workerUrl`, `github.owner`, `github.repo` | **TIDAK otomatis** | Aplikasi statis di browser tidak dapat menebak URL Cloudflare Worker baru atau nama akun/repo GitHub milik pengguna lain. Jika `public/config.js` hasil *fork* masih menunjuk ke `d1.workerUrl` milik pemilik repo asal, browser akan memanggil Worker asal tersebut (terblokir CORS jika `ALLOWED_ORIGIN` ketat, atau membaca artikel/config D1 publik milik pemilik asal jika `ALLOWED_ORIGIN: "*"`), sementara pemilik *fork* tidak bisa login menulis karena tidak memiliki `ADMIN_SECRET` Worker asal. |
+| `site.title`, `site.logoText`, `site.author`, `site.palette`, `site.footerCopyright`, `site.footerWhatsapp`, `adsense.publisherId` | **TIDAK otomatis** | Identitas brand, nama penulis, kontak WhatsApp, serta ID AdSense bersifat personal dan selalu mengikuti isi `public/config.js` (atau override yang tersimpan di backend masing-masing). |
+
+#### 2. Urutan Prioritas Penggabungan Konfigurasi di Runtime
+
+Saat aplikasi berjalan (`getRuntimeConfig()`), konfigurasi digabungkan dengan urutan prioritas dari tertinggi ke terendah:
+1. **`localStorage` (`devlog_runtime_config_override`)** — perubahan langsung di browser admin saat menyunting di **Editor Room → Tampilan & Config** (otomatis disinkronkan ke backend saat login; untuk pengunjung publik di Mode B, nilai live dari D1 diprioritaskan agar tidak tertimpa cache lama).
+2. **Cache / Konfigurasi Remote (`devlog_remote_config_cache`)** — dimuat otomatis saat aplikasi dibuka dari **`GET /api/config`** (tabel `site_config` di Cloudflare D1 milik Mode B, ikut dibaca oleh skrip pre-hydration `index.html` untuk mencegah kedipan tema/palet) atau dari file **`public/config.js` di repo GitHub** (Mode A).
+3. **Environment Variables Build (`VITE_STORAGE_MODE`, `VITE_D1_WORKER_URL`) & Statis `window.DEVLOG_CONFIG` (`public/config.js`)** — nilai bootstrap awal saat *initial page load*.
+4. **`DEFAULT_CONFIG` (`src/lib/config.ts`)** — nilai fallback bawaan aplikasi.
+
+#### 3. Mode D1 Mandiri (Tanpa Perlu Commit `public/config.js` ke GitHub Lagi)
+
+Khusus pengguna **Mode B (Cloudflare D1 + Worker)**, seluruh pengaturan tampilan (`site.*`: judul, palet warna, mode Terang/Gelap, gaya & font Logo, slogan, tema Hero & font, 10 slot Banner Rotator, footer, bahasa) serta `adsense.*` kini tersimpan penuh di tabel **`site_config`** database D1:
+- **Bootstrap cukup sekali saja:** `public/config.js` di GitHub cukup berisi 6 baris minimal (`storageMode: "d1"` dan `d1.workerUrl`), atau cukup pasang Environment Variables `VITE_STORAGE_MODE=d1` & `VITE_D1_WORKER_URL` di Cloudflare Pages tanpa menyentuh `public/config.js`.
+- **Migrasi otomatis saat tabel kosong:** Saat admin D1 login pertama kali dengan `ADMIN_SECRET` dan tabel `site_config` D1 masih kosong, aplikasi otomatis menyalin konfigurasi aktif ke D1.
+- **Tanpa rebuild Cloudflare Pages / commit GitHub:** Semua perubahan di Editor Room langsung tersimpan ke D1 via `POST /api/config` dan langsung aktif untuk seluruh pengunjung global via `GET /api/config`.
+- **Bagian 8 Editor Room:** Menyediakan sakelar **Bootstrap Minimal D1 (Rekomendasi)** vs **Backup Lengkap** serta tombol 1-klik **Simpan Semua Config ke D1 Sekarang**.
+
+#### 4. Alur yang Benar untuk Maintainer Open Source vs Pengguna yang Mem-Fork
+
+- **Untuk Pemilik Repo Open Source (Maintainer):**
+  - Sebelum merilis repo *Public* untuk di-*fork* orang lain, pertahankan `public/config.js` pada branch utama tetap bersih/generik (`storageMode: "github"`, `github.owner: ""`, `github.repo: ""`, `d1.workerUrl: ""`, `site.baseUrl: ""`, `adsense.contactEmail: ""`, `adsense.legalEntityName: ""`, nama netral `"Mind Log"`).
+  - Simpan konfigurasi & data produksi pribadi Anda di **repo Template Private terpisah** (Metode 1), atau simpan kustomisasi tampilan pribadi pada tabel `site_config` di **Cloudflare D1 pribadi** Anda (Metode 2) dengan `public/config.js` minimal (atau Env Var Cloudflare Pages) di deployment pribadi Anda.
+- **Untuk Pengguna Lain yang Mem-Fork & Menginstal:**
+  1. **Langkah wajib pertama setelah Fork:** Buka `public/config.js`, putuskan koneksi ke backend pemilik asal dengan mengubah `storageMode` + mengisi `github.owner`/`github.repo` (Mode A) **atau** cukup mengisi bootstrap minimal `storageMode: "d1"` + `d1.workerUrl` milik Worker Anda sendiri (Mode B — atau pakai Env Var `VITE_STORAGE_MODE` & `VITE_D1_WORKER_URL` di Cloudflare Pages).
+  2. **Setelah deploy & login ke Editor Room:** Gunakan **Tampilan & Config → Save Config** di header bar. Pada Mode A (login GitHub PAT), aplikasi otomatis meng-*commit* pembaruan ke `public/config.js` di repo *fork* Anda; pada Mode B (login `ADMIN_SECRET`), aplikasi otomatis menyimpan seluruh `site` dan `adsense` ke tabel `site_config` di database D1 Anda sehingga Anda **tidak perlu** memperbarui `public/config.js` di GitHub lagi.
+
+#### 5. Auto-Sync `public/config.js` di Dev Preview vs Panel `<> Code` IDE & Produksi
+
+- **Di Dev Preview Lokal (`npm run dev` / `vite.config.ts`):**
+  - Middleware khusus dev (`POST /__dev/write-config-js`, hanya aktif saat `apply: 'serve'` dan tidak ikut ter-build ke produksi) otomatis menulis isi kotak **8. Bootstrap / Salin ke `public/config.js`** secara atomik ke file `public/config.js` di disk setiap kali konfigurasi diubah dari GUI, saat tombol **Save Config** diklik, maupun saat halaman preview memuat *override* `localStorage` yang sudah ada.
+  - Di kotak 8 tersedia tombol **Tulis ke `public/config.js`** (mode dev) serta **Unduh `config.js`** dan **Salin `config.js`** (tersedia di semua mode).
+- **Mengapa Panel `<> Code` (IDE Cloud) Bisa Terlihat Berbeda dengan GUI Preview:**
+  - Pada IDE berbasis cloud (seperti **Google AI Studio Build**), panel **`<> Code`** dan *snapshot* ekspor kode membaca *snapshot* workspace cloud yang umumnya hanya diperbarui saat agen AI mengedit file atau saat berkas disunting langsung di tab **`<> Code`**—**bukan** saat aplikasi preview menulis ke disk container di latar belakang.
+  - **Solusi praktis sebelum deploy/commit:** di Mode B D1 Anda cukup memakai bootstrap minimal sekali saja; di Mode A gunakan tombol **Unduh `config.js`** atau **Salin `config.js`** dari kotak 8 bila ingin meng-*commit* versi lengkap ke GitHub.
+- **Di Produksi (GitHub Pages / Cloudflare Pages):**
+  - Endpoint `/__dev/write-config-js` tidak ada di hasil build statis `dist/`. Pembaruan permanen dilakukan otomatis lewat **GitHub API commit** (Mode A saat login GitHub PAT) atau langsung ke tabel **`site_config` Cloudflare D1** (Mode B saat login `ADMIN_SECRET`).
+
 ---
 
 ## 3. Changelog / Riwayat Perubahan Kode
 
 | Versi | Tanggal | Ringkasan Perubahan | File Terkait |
 | :--- | :--- | :--- | :--- |
+| `v1.7.0` | 2026-12-10 | Memindahkan pengelolaan konfigurasi Mode B (**Cloudflare D1**) secara penuh ke tabel `site_config` agar tidak bergantung pada commit ulang `public/config.js` ke GitHub: melengkapi sanitasi `worker.js` (`logoFont`, `logoSloganLayout`, `logoSloganFont`, `logoWordmarkMode`, dan 10 slot `bannerRotator`), membaca cache D1 (`devlog_remote_config_cache`) di skrip pre-hydration `index.html` anti-FOUC, mendukung env var opsional `VITE_STORAGE_MODE` & `VITE_D1_WORKER_URL`, migrasi otomatis ke D1 saat `site_config` kosong, serta opsi **Bootstrap Minimal D1** + tombol **Simpan Semua Config ke D1 Sekarang** di Editor Room (beserta 20 tema Hero baru). | `worker.js`, `index.html`, `src/lib/config.ts`, `src/App.tsx`, `src/components/AdminDashboard.tsx`, `src/components/AdSenseComplianceTab.tsx`, `.env.example`, `doku.md`, `doku.install.md`, `doku.install.cloudflare-d1.md`, `doku.install.model-lain.md` |
+| `v1.6.3` | 2026-12-10 | Menambahkan **auto-sync `public/config.js`** di mode dev (`POST /__dev/write-config-js` atomik di `vite.config.ts`, `syncWorkspaceConfigJs()` di `src/lib/config.ts`, sinkronisasi otomatis override `localStorage` di `App.tsx`, tombol **Tulis ke `public/config.js`** & **Unduh `config.js`** di kotak 7), tombol aksi kontekstual pada sticky header Editor Room (`Navbar.tsx`), serta dokumentasi lengkap perlakuan `public/config.js` pada repo *fork* & IDE cloud. | `vite.config.ts`, `src/lib/config.ts`, `src/App.tsx`, `src/components/AdminDashboard.tsx`, `src/components/Navbar.tsx`, `src/components/NoteEditor.tsx`, `doku.md`, `doku.install.md`, `doku.install.github-pages.md`, `doku.install.cloudflare-d1.md` |
 | `v1.6.2` | 2026-12-08 | Menambahkan **menu shortcut navigasi cepat di bagian atas dan bawah** tab **Tampilan & Config** (`AdminDashboard.tsx`) untuk melompat langsung ke masing-masing bagian pengaturan (*1. Palet Warna, 2. Bahasa & Mode, 3. Brand & Logo, 4. Hero & Footer, 5. Repo & Password, 6. Salin config.js*) serta tombol **Atas / Bawah** dengan *smooth scroll* dan offset header (`scroll-mt-24`). | `src/components/AdminDashboard.tsx`, `doku.md`, `doku.install.md` |
 | `v1.6.1` | 2026-12-08 | Menjadikan ke-3 elemen Hero Beranda (`NoteListView.tsx`) dapat dikustomisasi penuh secara *live* dari **Editor Room → Tampilan & Config** dan `public/config.js`: menambahkan kontrol **Tampilkan Baris Info Hero** (`site.showHeroKicker`) untuk menyembunyikan baris status kecil di atas judul, input **Teks Kustom Baris Info Hero** (`site.heroKicker`) dengan fallback otomatis saat kosong, serta pembaruan *live* untuk **Judul Situs** (`site.title`) dan **Deskripsi Situs** (`site.description`). | `src/types/note.ts`, `src/lib/config.ts`, `src/components/NoteListView.tsx`, `src/components/AdminDashboard.tsx`, `public/config.js`, `doku.md`, `doku.install.md` |
 | `v1.6.0` | 2026-12-08 | Menambahkan opsi **Bahasa Website (`id-ID` default / `en-US`)** di **Editor Room → Tampilan & Config** (`site.language` di `public/config.js`) yang otomatis mengubah tag teknis `<html lang>`, `<link rel="alternate" hreflang="id\|en">` + `x-default`, `og:locale`, **JSON-LD (`inLanguage`)**, seluruh navigasi & komponen UI publik, banner cookie, audit kesiapan AdSense, serta seluruh 5 halaman wajib Google AdSense (*About, Privacy Policy, Terms & Conditions, Disclaimer, Contact*) secara *live*. | `src/lib/i18n.ts`, `src/types/note.ts`, `src/lib/config.ts`, `src/lib/seo.ts`, `src/lib/adsense.ts`, `src/components/LegalPagesView.tsx`, `src/components/AdminDashboard.tsx`, `src/components/AdSenseComplianceTab.tsx`, `src/components/Navbar.tsx`, `src/components/NoteListView.tsx`, `src/components/NoteDetailView.tsx`, `src/components/TagArchiveView.tsx`, `src/components/GuideView.tsx`, `src/components/SeoInspectorView.tsx`, `src/components/ShareBar.tsx`, `src/components/CookieConsentBanner.tsx`, `src/components/LockedBlockCard.tsx`, `src/components/AdminLoginModal.tsx`, `src/App.tsx`, `index.html`, `public/config.js`, `doku.md`, `doku.install.md` |

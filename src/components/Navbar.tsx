@@ -1,4 +1,16 @@
-import { ALargeSmall, Menu, Minus, X } from 'lucide-react';
+import {
+  ALargeSmall,
+  Check,
+  Edit3,
+  LogOut,
+  Menu,
+  Minus,
+  RefreshCw,
+  Save,
+  Settings,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { isEnglishLang } from '../lib/i18n';
 import { buildPageHref, isPlainSpaClick } from '../lib/seo';
@@ -8,9 +20,11 @@ import type {
   LogoSloganLayoutId,
   LogoStyleMode,
   LogoWordmarkMode,
+  NoteStatus,
   SiteLanguage,
   ThemePaletteId,
 } from '../types/note';
+import type { AdminTab } from './AdminDashboard';
 import { BrandLogo } from './BrandLogo';
 
 export type ActiveRoute =
@@ -39,11 +53,24 @@ interface NavbarProps {
   logoWordmarkMode?: LogoWordmarkMode;
   activeRoute: ActiveRoute;
   isAuthenticated: boolean;
+  adminTab?: AdminTab;
+  isSavingConfig?: boolean;
+  configJustSaved?: boolean;
+  isSavingNote?: boolean;
+  editorNoteStatus?: NoteStatus;
   fontScale: number;
   onIncreaseFontScale: () => void;
   onDecreaseFontScale: () => void;
   onNavigate: (route: ActiveRoute) => void;
   onOpenAdmin: () => void;
+  onHeaderSaveConfig?: () => void;
+  onHeaderSaveNote?: () => void;
+  onHeaderQuickCompose?: () => void;
+  onHeaderQuickConfig?: () => void;
+  hasCurrentNote?: boolean;
+  onEditCurrentNote?: () => void;
+  onPolishCurrentNote?: () => void;
+  onLogout?: () => void;
 }
 
 export function Navbar({
@@ -58,11 +85,25 @@ export function Navbar({
   logoSloganFont = 'auto',
   logoWordmarkMode = 'solid',
   activeRoute,
+  isAuthenticated,
+  adminTab = 'notes',
+  isSavingConfig = false,
+  configJustSaved = false,
+  isSavingNote = false,
+  editorNoteStatus = 'published',
   fontScale,
   onIncreaseFontScale,
   onDecreaseFontScale,
   onNavigate,
   onOpenAdmin,
+  onHeaderSaveConfig,
+  onHeaderSaveNote,
+  onHeaderQuickCompose,
+  onHeaderQuickConfig,
+  hasCurrentNote = false,
+  onEditCurrentNote,
+  onPolishCurrentNote,
+  onLogout,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const en = isEnglishLang(language);
@@ -93,7 +134,7 @@ export function Navbar({
               handleNav('home');
             }
           }}
-          className="min-w-0 max-w-full inline-flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] rounded-md"
+          className="min-w-0 flex-1 md:flex-initial max-w-full inline-flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] rounded-md"
         >
           <BrandLogo
             logoText={logoText}
@@ -138,8 +179,8 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Zone 3: Font Size Enlarge Icon + Primary Action */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Zone 3: Font Size Enlarge Icon + Contextual Admin / Primary Action */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <div
             className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 overflow-hidden"
             role="group"
@@ -173,7 +214,7 @@ export function Navbar({
                   ? `Font size: ${fontScale}% — tap to enlarge`
                   : `Ukuran huruf: ${fontScale}% — ketuk untuk perbesar`
               }
-              className={`inline-flex items-center justify-center gap-1 px-2.5 h-[40px] text-[12px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] ${
+              className={`inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 h-[38px] sm:h-[40px] text-[12px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] ${
                 isEnlarged
                   ? 'ml-accent-soft-bg'
                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -184,16 +225,203 @@ export function Navbar({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              onOpenAdmin();
-            }}
-            className="hidden md:inline-flex items-center justify-center px-4 py-2 text-[12px] font-semibold rounded-lg ml-cta-btn transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
-          >
-            Editor Room
-          </button>
+          {activeRoute === 'admin' && isAuthenticated ? (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              {adminTab === 'settings' ? (
+                <button
+                  type="button"
+                  disabled={isSavingConfig}
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onHeaderSaveConfig?.();
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] ${
+                    configJustSaved
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'ml-cta-btn'
+                  }`}
+                >
+                  {isSavingConfig ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : configJustSaved ? (
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {isSavingConfig
+                      ? en
+                        ? 'Saving...'
+                        : 'Menyimpan...'
+                      : configJustSaved
+                      ? en
+                        ? 'Saved!'
+                        : 'Tersimpan!'
+                      : 'Save Config'}
+                  </span>
+                </button>
+              ) : adminTab === 'editor' ? (
+                <button
+                  type="button"
+                  disabled={isSavingNote}
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onHeaderSaveNote?.();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg ml-cta-btn transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
+                >
+                  {isSavingNote ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {isSavingNote
+                      ? en
+                        ? 'Saving...'
+                        : 'Menyimpan...'
+                      : editorNoteStatus === 'draft'
+                      ? en
+                        ? 'Save Draft'
+                        : 'Simpan Draft'
+                      : en
+                      ? 'Save & Publish'
+                      : 'Simpan & Terbitkan'}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      onHeaderQuickCompose?.();
+                    }}
+                    title={en ? 'Write New' : 'Tulis Baru'}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[#15803d] hover:bg-[#166534] text-white transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{en ? 'Write New' : 'Tulis Baru'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      onHeaderQuickConfig?.();
+                    }}
+                    aria-label={en ? 'Config' : 'Config'}
+                    title={en ? 'Config' : 'Config'}
+                    className="inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
+                  >
+                    <Settings className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Config</span>
+                  </button>
+                </>
+              )}
+
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onLogout();
+                  }}
+                  aria-label={en ? 'Sign Out' : 'Keluar'}
+                  title={en ? 'Sign Out' : 'Keluar'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/90 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{en ? 'Sign Out' : 'Keluar'}</span>
+                </button>
+              )}
+            </div>
+          ) : activeRoute === 'note' && isAuthenticated && hasCurrentNote ? (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              {onEditCurrentNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onEditCurrentNote();
+                  }}
+                  aria-label={en ? 'Edit Note' : 'Edit Catatan'}
+                  title={en ? 'Edit Note' : 'Edit Catatan'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg ml-cta-btn transition-opacity whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
+                >
+                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">{en ? 'Edit' : 'Edit'}</span>
+                  <span className="hidden sm:inline">{en ? 'Edit Note' : 'Edit Catatan'}</span>
+                </button>
+              )}
+              {onPolishCurrentNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onPolishCurrentNote();
+                  }}
+                  aria-label={
+                    en
+                      ? 'Polish Article — Stage 3 AI Draft Editor'
+                      : 'Poles Artikel — Tahap 3 Poles & Sunting Draf Artikel Hasil AI'
+                  }
+                  title={
+                    en
+                      ? 'Stage 3 — Polish & Human-Edit AI Draft'
+                      : 'Tahap 3 — Poles & Sunting Draf Artikel Hasil AI'
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="sm:hidden">{en ? 'Polish' : 'Poles'}</span>
+                  <span className="hidden sm:inline">{en ? 'Polish Article' : 'Poles Artikel'}</span>
+                </button>
+              )}
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onLogout();
+                  }}
+                  aria-label={en ? 'Sign Out' : 'Keluar'}
+                  title={en ? 'Sign Out' : 'Keluar'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/90 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{en ? 'Sign Out' : 'Keluar'}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenAdmin();
+                }}
+                className="hidden md:inline-flex items-center justify-center px-4 py-2 text-[12px] font-semibold rounded-lg ml-cta-btn transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
+              >
+                Editor Room
+              </button>
+              {isAuthenticated && onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onLogout();
+                  }}
+                  aria-label={en ? 'Sign Out' : 'Keluar'}
+                  title={en ? 'Sign Out' : 'Keluar'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/90 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{en ? 'Sign Out' : 'Keluar'}</span>
+                </button>
+              )}
+            </div>
+          )}
 
           <button
             type="button"

@@ -6,7 +6,14 @@ import {
   isEnglishLang,
   normalizeSiteLanguage,
 } from '../lib/i18n';
-import { generateRobotsTxt, generateSitemapXml } from '../lib/seo';
+import {
+  generateRobotsTxt,
+  generateSitemapXml,
+  inferImageMimeType,
+  inferSquareDimensionFromUrl,
+  resolveAbsoluteImageUrl,
+} from '../lib/seo';
+import { buildFrontpageSocialCopy } from '../lib/socialSeoCopy';
 import type { DevLogConfig, Note } from '../types/note';
 
 interface SeoInspectorViewProps {
@@ -42,7 +49,36 @@ export function SeoInspectorView({ config, notes, currentJsonLd }: SeoInspectorV
     [shortLang, ogLocale, baseUrl]
   );
 
-  const publishedCount = notes.filter((n) => n.status === 'published').length;
+  const publishedNotes = useMemo(
+    () => notes.filter((n) => n.status === 'published'),
+    [notes]
+  );
+  const publishedCount = publishedNotes.length;
+  const frontpageCopy = useMemo(
+    () => buildFrontpageSocialCopy(config.site, publishedNotes),
+    [config.site, publishedNotes]
+  );
+  const frontpageOgImg = useMemo(
+    () =>
+      resolveAbsoluteImageUrl(
+        config.site.frontpageOgImage || config.site.heroBgImageUrl,
+        baseUrl,
+        config.d1?.workerUrl
+      ),
+    [config.site.frontpageOgImage, config.site.heroBgImageUrl, baseUrl, config.d1?.workerUrl]
+  );
+  const frontpageOgDim = useMemo(
+    () =>
+      inferSquareDimensionFromUrl(
+        frontpageOgImg,
+        Boolean(config.site.frontpageOgImage && frontpageOgImg)
+      ),
+    [frontpageOgImg, config.site.frontpageOgImage]
+  );
+  const frontpageOgMime = useMemo(
+    () => (frontpageOgImg ? inferImageMimeType(frontpageOgImg) : ''),
+    [frontpageOgImg]
+  );
 
   const handleCopy = async (type: 'sitemap' | 'robots' | 'jsonld' | 'hreflang', text: string) => {
     try {
@@ -99,7 +135,7 @@ export function SeoInspectorView({ config, notes, currentJsonLd }: SeoInspectorV
             {en ? 'URLs Indexed in Sitemap' : 'URL Terindeks di Sitemap'}
           </p>
           <p className="mt-1 text-xl font-display font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-            {publishedCount + 9} URL
+            {(sitemapXml.match(/<url>/g) || []).length} URL
           </p>
         </div>
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
@@ -119,6 +155,48 @@ export function SeoInspectorView({ config, notes, currentJsonLd }: SeoInspectorV
       </div>
 
       <div className="space-y-6">
+        {/* Frontpage Social & WhatsApp OG Preview */}
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-slate-100">
+              {en
+                ? 'Active Frontpage Open Graph & WhatsApp Preview (1080×1080)'
+                : 'Pratinjau Open Graph & WhatsApp Frontpage Aktif (1080×1080)'}
+            </h2>
+          </div>
+          <div className="p-5 flex flex-col sm:flex-row gap-4 items-start">
+            {frontpageOgImg ? (
+              <img
+                src={frontpageOgImg}
+                alt={config.site.frontpageOgTitle || frontpageCopy.ogTitle}
+                className="w-24 h-24 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              />
+            ) : (
+              <div className="w-24 h-24 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center text-[11px] text-slate-500 text-center px-2 shrink-0">
+                1080×1080
+              </div>
+            )}
+            <div className="space-y-1.5 text-xs min-w-0">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                {config.site.frontpageOgTitle || frontpageCopy.ogTitle}
+              </p>
+              <p className="text-slate-600 dark:text-slate-300">
+                {config.site.frontpageSocialHook || frontpageCopy.socialHook}
+              </p>
+              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                og:image = {frontpageOgImg || (en ? '(auto-generated in Editor Room)' : '(dibuat otomatis saat simpan Hero/artikel di Editor Room)')}
+              </p>
+              {frontpageOgImg && (
+                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  og:image:type = {frontpageOgMime}
+                  {frontpageOgDim ? ` · og:image:width/height = ${frontpageOgDim}×${frontpageOgDim}` : ''}
+                  {' · '}WhatsApp / Telegram / X / LinkedIn / Facebook Ready
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+
         {/* Active hreflang & HTML Locale Tags */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">

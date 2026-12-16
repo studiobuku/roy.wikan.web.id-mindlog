@@ -1,34 +1,55 @@
 import {
+  AlertTriangle,
+  AlignLeft,
   Bold,
+  Calculator,
   ClipboardPaste,
   Code2,
+  Cpu,
   Eye,
+  FileText,
   Heading2,
   ImagePlus,
   Italic,
   Lock,
+  Percent,
+  Pilcrow,
+  Redo2,
   RotateCcw,
   Save,
   SlidersHorizontal,
+  Sparkles,
   Table,
+  Trash2,
+  Type,
+  Undo2,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { encryptSecretText } from '../lib/crypto';
+import {
+  generateHeroSquareCover,
+  type HeroCoverResolution,
+} from '../lib/heroCoverGenerator';
 import { isEnglishLang } from '../lib/i18n';
 import { compressImageToWebP } from '../lib/imageCompressor';
 import {
   RESERVED_SEO_SLUGS,
   buildLockedBlockMarkup,
+  buildWidgetBlockMarkup,
   calculateReadingTime,
   countLockedBlocks,
+  countWidgetBlocks,
   extractPublicExcerpt,
   extractPublicImages,
+  inspectBodyHeadingsH1,
   isValidSeoSlug,
   isWorthyFeaturedDimension,
   pickBestFeaturedImage,
   renderSafeMarkdownHtml,
+  sanitizeBodyHeadingsH1,
   sanitizeSlug,
   slugifyTitle,
   splitContentSegments,
@@ -36,26 +57,56 @@ import {
   type MeasuredImageCandidate,
 } from '../lib/markdown';
 import {
+  buildPocSeoArticleDraft,
+  WIDGET_POC_PRESETS,
+  type WidgetPocPreset,
+} from '../lib/widgetPocPresets';
+import {
   cleanAndFormatText,
   detectPasteSource,
   type FormatMode,
   type PasteSourceHint,
 } from '../lib/smartPaste';
 import type { StorageAdapter } from '../lib/storage/adapter';
-import type { Note, NoteStatus, SiteLanguage } from '../types/note';
+import {
+  normalizeArticleVisibility,
+  resolveArticleVisibility,
+} from '../lib/articleVisibility';
+import {
+  SHORT_SENTENCE_MAX_WORDS,
+  computeEditorTextStats,
+} from '../lib/textStats';
+import type {
+  CommentsConfig,
+  CoverDisplayMode,
+  DevLogConfig,
+  Note,
+  NoteStatus,
+  SiteLanguage,
+  VisibilityRuleMode,
+} from '../types/note';
+import { InteractiveWidgetCard } from './InteractiveWidgetCard';
 import { LockedBlockCard } from './LockedBlockCard';
 
 interface NoteEditorProps {
   initialNote?: Note | null;
   defaultAuthor: string;
   language?: SiteLanguage;
+  siteConfig?: DevLogConfig['site'];
+  commentsConfig?: CommentsConfig;
+  isDark?: boolean;
   storage: StorageAdapter;
   existingTags?: string[];
   onSaveSuccess: (saved: Note) => void;
   onCancel: () => void;
+  onStateChange?: (state: { saving: boolean; status: NoteStatus }) => void;
+  onRegisterSubmit?: (submitFn: (() => void) | null) => void;
+  onOpenStage3Polish?: (draft: { title: string; contentMd: string; slug?: string }) => void;
 }
 
 const EDITOR_MODE_STORAGE_KEY = 'devlog_editor_experience_mode';
+const AUTO_HERO_COVER_STORAGE_KEY = 'devlog_auto_hero_cover_on_publish';
+const HERO_COVER_RES_STORAGE_KEY = 'devlog_hero_cover_resolution';
 
 function probeImageDimensions(url: string, timeoutMs = 1500): Promise<MeasuredImageCandidate | null> {
   return new Promise((resolve) => {
@@ -89,10 +140,16 @@ export function NoteEditor({
   initialNote,
   defaultAuthor,
   language = 'id-ID',
+  siteConfig,
+  commentsConfig,
+  isDark = false,
   storage,
   existingTags = [],
   onSaveSuccess,
   onCancel,
+  onStateChange,
+  onRegisterSubmit,
+  onOpenStage3Polish,
 }: NoteEditorProps) {
   const en = isEnglishLang(language);
   const isEditing = Boolean(initialNote);
@@ -117,7 +174,55 @@ export function NoteEditor({
   const [tagInput, setTagInput] = useState('');
   const [summary, setSummary] = useState(initialNote?.summary || '');
   const [coverImage, setCoverImage] = useState(initialNote?.coverImage || '');
+  const [coverSource, setCoverSource] = useState<'generated' | 'manual' | 'inline' | undefined>(
+    initialNote?.coverSource
+  );
+  const [coverDisplayMode, setCoverDisplayMode] = useState<CoverDisplayMode>(
+    initialNote?.coverDisplayMode === 'card-og-only' ? 'card-og-only' : 'poster'
+  );
+  const [visibilityComments, setVisibilityComments] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.comments || 'inherit'
+  );
+  const [visibilityToc, setVisibilityToc] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.toc || 'inherit'
+  );
+  const [visibilityRelated, setVisibilityRelated] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.related || 'inherit'
+  );
+  const [visibilityAffiliate, setVisibilityAffiliate] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.affiliate || 'inherit'
+  );
+  const [autoGenerateHeroCover, setAutoGenerateHeroCover] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem(AUTO_HERO_COVER_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [generatingCover, setGeneratingCover] = useState(false);
+  const [heroCoverResolution, setHeroCoverResolution] = useState<HeroCoverResolution>(() => {
+    if (typeof window === 'undefined') return 720;
+    try {
+      const saved = Number(window.localStorage.getItem(HERO_COVER_RES_STORAGE_KEY));
+      return saved === 540 || saved === 720 || saved === 1080 ? saved : 720;
+    } catch {
+      return 720;
+    }
+  });
+  const effectiveCoverResolution: HeroCoverResolution =
+    editorExperienceMode === 'newbie' ? 720 : heroCoverResolution;
   const [contentMd, setContentMd] = useState(initialNote?.contentMd || '');
+  const [historyState, setHistoryState] = useState<{
+    entries: Array<{ value: string; selStart: number; selEnd: number }>;
+    index: number;
+  }>(() => {
+    const initial = initialNote?.contentMd || '';
+    return {
+      entries: [{ value: initial, selStart: initial.length, selEnd: initial.length }],
+      index: 0,
+    };
+  });
 
   const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   const [saving, setSaving] = useState(false);
@@ -155,9 +260,50 @@ export function NoteEditor({
   );
   const [encrypting, setEncrypting] = useState(false);
 
+  // Interactive Widget Modal State (Opsi 1: Sandboxed Widget Block)
+  const [widgetModalOpen, setWidgetModalOpen] = useState(false);
+  const [widgetTitle, setWidgetTitle] = useState(() =>
+    isEnglishLang(language) ? WIDGET_POC_PRESETS[0].titleEn : WIDGET_POC_PRESETS[0].titleId
+  );
+  const [widgetHeight, setWidgetHeight] = useState<number>(WIDGET_POC_PRESETS[0].height);
+  const [widgetSchemaType, setWidgetSchemaType] = useState<string>(WIDGET_POC_PRESETS[0].schemaType);
+  const [widgetCode, setWidgetCode] = useState<string>(WIDGET_POC_PRESETS[0].code);
+  const [selectedPocId, setSelectedPocId] = useState<WidgetPocPreset['id']>(
+    WIDGET_POC_PRESETS[0].id
+  );
+  const [widgetBlockId, setWidgetBlockId] = useState<string>(
+    WIDGET_POC_PRESETS[0].blockId || `${WIDGET_POC_PRESETS[0].id}-poc`
+  );
+  const [widgetSelectionRange, setWidgetSelectionRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+
+  const formRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadedDimensionsRef = useRef<Map<string, { width: number; height: number }>>(new Map());
+  const initialSavedCoverRef = useRef<string>(initialNote?.coverImage?.trim() || '');
+  const sessionUploadedCoversRef = useRef<Set<string>>(new Set());
+  const pendingRetireCoversRef = useRef<Set<string>>(new Set());
+  const typingBurstRef = useRef<{ time: number; mode: 'insert' | 'delete' }>({
+    time: 0,
+    mode: 'insert',
+  });
+
+  useEffect(() => {
+    onStateChange?.({ saving, status });
+  }, [saving, status, onStateChange]);
+
+  useEffect(() => {
+    if (!onRegisterSubmit) return;
+    onRegisterSubmit(() => {
+      formRef.current?.requestSubmit();
+    });
+    return () => {
+      onRegisterSubmit(null);
+    };
+  }, [onRegisterSubmit]);
 
   const handleSetEditorExperienceMode = (nextMode: 'newbie' | 'advanced') => {
     setEditorExperienceMode(nextMode);
@@ -171,7 +317,7 @@ export function NoteEditor({
         setSlug(slugifyTitle(title));
       }
       if (tags.length === 0 && (title.trim() || contentMd.trim())) {
-        setTags(suggestSmartTagsFromContent(title, contentMd, 3, existingTags));
+        setTags(suggestSmartTagsFromContent(title, contentMd, 3, existingTags, en));
       }
     }
   };
@@ -193,21 +339,105 @@ export function NoteEditor({
     setTagInput('');
   };
 
+  const canUndo = historyState.index > 0;
+  const canRedo = historyState.index < historyState.entries.length - 1;
+
+  const commitContentChange = (
+    nextValue: string,
+    selStart = nextValue.length,
+    selEnd = selStart,
+    options?: { discrete?: boolean; insertedNewline?: boolean }
+  ) => {
+    setContentMd(nextValue);
+
+    const now = Date.now();
+    const isDiscrete = options?.discrete ?? false;
+
+    setHistoryState((prev) => {
+      const currentEntry = prev.entries[prev.index];
+      if (currentEntry && currentEntry.value === nextValue) {
+        return prev;
+      }
+
+      const prevLen = currentEntry ? currentEntry.value.length : 0;
+      const mode: 'insert' | 'delete' = nextValue.length >= prevLen ? 'insert' : 'delete';
+      const deltaLen = Math.abs(nextValue.length - prevLen);
+
+      const canCoalesce =
+        !isDiscrete &&
+        !options?.insertedNewline &&
+        prev.index > 0 &&
+        prev.index === prev.entries.length - 1 &&
+        deltaLen <= 2 &&
+        mode === typingBurstRef.current.mode &&
+        now - typingBurstRef.current.time < 650;
+
+      if (canCoalesce) {
+        typingBurstRef.current = { time: now, mode };
+        const updatedEntries = [...prev.entries];
+        updatedEntries[prev.index] = { value: nextValue, selStart, selEnd };
+        return { entries: updatedEntries, index: prev.index };
+      }
+
+      typingBurstRef.current = isDiscrete ? { time: 0, mode: 'insert' } : { time: now, mode };
+      const sliced = prev.entries.slice(0, prev.index + 1);
+      sliced.push({ value: nextValue, selStart, selEnd });
+      const MAX_HISTORY = 100;
+      const entries = sliced.length > MAX_HISTORY ? sliced.slice(sliced.length - MAX_HISTORY) : sliced;
+      return {
+        entries,
+        index: entries.length - 1,
+      };
+    });
+  };
+
+  const restoreTextareaSelection = (selStart: number, selEnd: number) => {
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const clampedStart = Math.max(0, Math.min(selStart, el.value.length));
+      const clampedEnd = Math.max(0, Math.min(selEnd, el.value.length));
+      el.setSelectionRange(clampedStart, clampedEnd);
+    });
+  };
+
+  const handleEditorUndo = () => {
+    if (historyState.index <= 0) return;
+    const nextIndex = historyState.index - 1;
+    const target = historyState.entries[nextIndex];
+    if (!target) return;
+    typingBurstRef.current = { time: 0, mode: 'insert' };
+    setHistoryState((prev) => ({ ...prev, index: nextIndex }));
+    setContentMd(target.value);
+    setUndoSnapshot(null);
+    restoreTextareaSelection(target.selStart, target.selEnd);
+  };
+
+  const handleEditorRedo = () => {
+    if (historyState.index >= historyState.entries.length - 1) return;
+    const nextIndex = historyState.index + 1;
+    const target = historyState.entries[nextIndex];
+    if (!target) return;
+    typingBurstRef.current = { time: 0, mode: 'insert' };
+    setHistoryState((prev) => ({ ...prev, index: nextIndex }));
+    setContentMd(target.value);
+    restoreTextareaSelection(target.selStart, target.selEnd);
+  };
+
   const insertAtCursor = (snippet: string, replaceRange?: { start: number; end: number }) => {
     const el = textareaRef.current;
     if (!el) {
-      setContentMd((prev) => (prev ? `${prev}\n${snippet}` : snippet));
+      const next = contentMd ? `${contentMd}\n${snippet}` : snippet;
+      commitContentChange(next, next.length, next.length, { discrete: true });
       return;
     }
     const start = replaceRange ? replaceRange.start : el.selectionStart;
     const end = replaceRange ? replaceRange.end : el.selectionEnd;
     const next = contentMd.slice(0, start) + snippet + contentMd.slice(end);
-    setContentMd(next);
-    requestAnimationFrame(() => {
-      el.focus();
-      const pos = start + snippet.length;
-      el.setSelectionRange(pos, pos);
-    });
+    const pos = start + snippet.length;
+    commitContentChange(next, pos, pos, { discrete: true });
+    restoreTextareaSelection(pos, pos);
   };
 
   const wrapSelection = (before: string, after: string, fallbackText: string) => {
@@ -262,9 +492,9 @@ export function NoteEditor({
 
     setEncrypting(true);
     try {
-      const encrypted = await encryptSecretText(lockPlainText, lockPassword);
+      const encrypted = await encryptSecretText(lockPlainText, lockPassword, en);
       const id = `sec-${Date.now().toString(36)}`;
-      const markup = `\n${buildLockedBlockMarkup(id, lockHintLabel, encrypted)}\n`;
+      const markup = `\n${buildLockedBlockMarkup(id, lockHintLabel, encrypted, en)}\n`;
       insertAtCursor(markup, lockSelectionRange || undefined);
       setLockModalOpen(false);
       setLockPlainText('');
@@ -285,13 +515,81 @@ export function NoteEditor({
     }
   };
 
+  const handleOpenWidgetModal = () => {
+    const el = textareaRef.current;
+    if (el) {
+      setWidgetSelectionRange({ start: el.selectionStart, end: el.selectionEnd });
+    } else {
+      setWidgetSelectionRange(null);
+    }
+    setWidgetModalOpen(true);
+  };
+
+  const handleLoadWidgetPreset = (preset: WidgetPocPreset) => {
+    setSelectedPocId(preset.id);
+    setWidgetBlockId(preset.blockId || `${preset.id}-poc`);
+    setWidgetTitle(en ? preset.titleEn : preset.titleId);
+    setWidgetHeight(preset.height);
+    setWidgetSchemaType(preset.schemaType);
+    setWidgetCode(preset.code);
+  };
+
+  const handleInsertWidgetBlock = () => {
+    if (!widgetCode.trim()) {
+      setFeedback({
+        type: 'error',
+        text: en
+          ? 'Widget HTML/CSS/JS code cannot be empty.'
+          : 'Kode HTML/CSS/JS widget tidak boleh kosong.',
+      });
+      return;
+    }
+    const markup = `\n${buildWidgetBlockMarkup({
+      id: widgetBlockId,
+      title: widgetTitle,
+      height: widgetHeight,
+      schemaType: widgetSchemaType,
+      htmlCode: widgetCode,
+      en,
+    })}\n`;
+    insertAtCursor(markup, widgetSelectionRange || undefined);
+    setWidgetModalOpen(false);
+    setFeedback({
+      type: 'info',
+      text: en
+        ? 'Sandboxed interactive widget inserted. Switch to Preview tab to test it live.'
+        : 'Blok widget interaktif terisolasi disisipkan. Buka tab Pratinjau untuk mengujinya langsung.',
+    });
+  };
+
+  const handleLoadFullPocSeoArticle = (preset: WidgetPocPreset) => {
+    const draft = buildPocSeoArticleDraft(preset, en);
+    setTitle(draft.title);
+    if (!manualSlug) {
+      setSlug(slugifyTitle(draft.title));
+    }
+    if (tags.length === 0) {
+      setTags(draft.tags);
+    }
+    commitContentChange(draft.contentMd, 0, 0, { discrete: true });
+    setWidgetModalOpen(false);
+    setEditorTab('preview');
+    setFeedback({
+      type: 'info',
+      text: en
+        ? 'Loaded complete SEO + AdSense PoC article with live interactive tool. Try changing inputs or downloading the .xlsx file right here!'
+        : 'Artikel PoC SEO + AdSense lengkap beserta alat interaktif dimuat. Coba ubah angka atau klik download .xlsx langsung di Pratinjau ini!',
+    });
+  };
+
   const liveFormatResult = useMemo(
     () =>
       cleanAndFormatText(formatRawText, formatMode, {
         stripWaHeaders,
         unwrapLines,
+        en,
       }),
-    [formatRawText, formatMode, stripWaHeaders, unwrapLines]
+    [formatRawText, formatMode, stripWaHeaders, unwrapLines, en]
   );
 
   const handleOpenFormatModal = (prefillClip?: string) => {
@@ -370,9 +668,11 @@ export function NoteEditor({
     if (formatScope === 'selection' && formatSelectionRange) {
       insertAtCursor(formatted, formatSelectionRange);
     } else if (formatScope === 'all') {
-      setContentMd(formatted);
+      commitContentChange(formatted, 0, 0, { discrete: true });
     } else if (pasteHint && contentMd.includes(pasteHint.rawClip)) {
-      setContentMd(contentMd.replace(pasteHint.rawClip, formatted));
+      const idx = contentMd.indexOf(pasteHint.rawClip);
+      const next = contentMd.replace(pasteHint.rawClip, formatted);
+      commitContentChange(next, idx + formatted.length, idx + formatted.length, { discrete: true });
       setPasteHint(null);
     } else {
       insertAtCursor(formatted);
@@ -394,7 +694,7 @@ export function NoteEditor({
 
   const handleUndoFormat = () => {
     if (undoSnapshot === null) return;
-    setContentMd(undoSnapshot);
+    commitContentChange(undoSnapshot, undoSnapshot.length, undoSnapshot.length, { discrete: true });
     setUndoSnapshot(null);
     setFeedback({
       type: 'info',
@@ -416,7 +716,7 @@ export function NoteEditor({
     setFeedback(null);
     try {
       for (const file of fileArr) {
-        const compressed = await compressImageToWebP(file);
+        const compressed = await compressImageToWebP(file, { en });
         const uploadedUrl = await storage.uploadImage(compressed);
         uploadedDimensionsRef.current.set(uploadedUrl, {
           width: compressed.width,
@@ -432,6 +732,7 @@ export function NoteEditor({
           isWorthyFeaturedDimension(compressed.width, compressed.height)
         ) {
           setCoverImage(uploadedUrl);
+          setCoverSource('inline');
           assignedCover = true;
         }
         const origKb = Math.round(compressed.originalSizeBytes / 1024);
@@ -489,14 +790,18 @@ export function NoteEditor({
     const result = cleanAndFormatText(
       pasteHint.rawClip,
       pasteHint.source === 'whatsapp' ? 'whatsapp' : pasteHint.source === 'ai' ? 'ai' : 'cleanup',
-      { stripWaHeaders: true }
+      { stripWaHeaders: true, en }
     );
 
     setUndoSnapshot(contentMd);
 
     // Ganti teks mentah terakhir jika masih ada persis di dalam editor
     if (contentMd.includes(pasteHint.rawClip)) {
-      setContentMd(contentMd.replace(pasteHint.rawClip, result.output));
+      const idx = contentMd.indexOf(pasteHint.rawClip);
+      const next = contentMd.replace(pasteHint.rawClip, result.output);
+      commitContentChange(next, idx + result.output.length, idx + result.output.length, {
+        discrete: true,
+      });
     } else {
       insertAtCursor(result.output);
     }
@@ -539,6 +844,170 @@ export function NoteEditor({
     return best || undefined;
   };
 
+  const handleToggleAutoHeroCover = (checked: boolean) => {
+    setAutoGenerateHeroCover(checked);
+    try {
+      window.localStorage.setItem(AUTO_HERO_COVER_STORAGE_KEY, checked ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectHeroCoverResolution = (size: HeroCoverResolution) => {
+    setHeroCoverResolution(size);
+    try {
+      window.localStorage.setItem(HERO_COVER_RES_STORAGE_KEY, String(size));
+    } catch {
+      // ignore
+    }
+  };
+
+  const cleanupUnusedCoverUrl = async (
+    urlToDelete: string,
+    activeKeepUrls: string[],
+    markdownBody: string
+  ) => {
+    const clean = urlToDelete.trim();
+    if (!clean) return;
+    if (activeKeepUrls.some((keep) => keep.trim() === clean)) return;
+    if (extractPublicImages(markdownBody).includes(clean)) return;
+    const excludeSlug = (initialNote?.slug || slug || '').trim().toLowerCase() || undefined;
+    await storage.deleteImageByUrl(clean, { excludeSlug }).catch(() => {});
+  };
+
+  const generateAndUploadHeroCover = async (
+    targetTitle: string,
+    targetSummary: string,
+    targetTags: string[],
+    targetSize: HeroCoverResolution = effectiveCoverResolution
+  ): Promise<{ url: string; sizeBytes: number; width: number; height: number }> => {
+    const excerptForCover =
+      targetSummary.trim() || extractPublicExcerpt(contentMd, 115) || '';
+    const compressed = await generateHeroSquareCover({
+      title: targetTitle.trim(),
+      summary: excerptForCover,
+      tags: targetTags,
+      author: initialNote?.author || defaultAuthor || 'Developer Owner',
+      dateIso: initialNote?.createdAt || new Date().toISOString(),
+      siteTitle: siteConfig?.title || 'Mind Log',
+      siteBaseUrl: siteConfig?.baseUrl || '',
+      heroStyle: siteConfig?.heroStyle || 'default',
+      heroFont: siteConfig?.heroFont || 'auto',
+      heroAccentOverride: siteConfig?.heroAccentOverride,
+      paletteId: siteConfig?.palette || 'professional',
+      bgMode: isDark ? 'dark' : siteConfig?.paletteMode || 'light',
+      language,
+      readingTimeMin: calculateReadingTime(contentMd),
+      size: targetSize,
+    });
+    const uploadedUrl = await storage.uploadImage(compressed);
+    uploadedDimensionsRef.current.set(uploadedUrl, {
+      width: compressed.width,
+      height: compressed.height,
+    });
+    sessionUploadedCoversRef.current.add(uploadedUrl);
+
+    const prevCover = coverImage.trim();
+    if (prevCover && prevCover !== uploadedUrl) {
+      if (prevCover === initialSavedCoverRef.current) {
+        pendingRetireCoversRef.current.add(prevCover);
+      } else if (sessionUploadedCoversRef.current.has(prevCover)) {
+        sessionUploadedCoversRef.current.delete(prevCover);
+        await cleanupUnusedCoverUrl(
+          prevCover,
+          [uploadedUrl, initialSavedCoverRef.current],
+          contentMd
+        );
+      } else {
+        pendingRetireCoversRef.current.add(prevCover);
+      }
+    }
+
+    return {
+      url: uploadedUrl,
+      sizeBytes: compressed.sizeBytes,
+      width: compressed.width,
+      height: compressed.height,
+    };
+  };
+
+  const handleGenerateHeroCoverClick = async () => {
+    if (!title.trim()) {
+      setFeedback({
+        type: 'error',
+        text: en
+          ? 'Enter the article title first before generating a Hero-styled cover.'
+          : 'Isi judul artikel terlebih dahulu sebelum membuat cover dari Gaya Hero.',
+      });
+      return;
+    }
+
+    const activeTags =
+      editorExperienceMode === 'newbie' && tags.length === 0
+        ? suggestSmartTagsFromContent(title, contentMd, 3, existingTags, en)
+        : tags;
+    const activeSummary = summary.trim() || extractPublicExcerpt(contentMd, 115);
+
+    setGeneratingCover(true);
+    setFeedback(null);
+    try {
+      const { url, sizeBytes, width, height } = await generateAndUploadHeroCover(
+        title,
+        activeSummary,
+        activeTags,
+        effectiveCoverResolution
+      );
+      setCoverImage(url);
+      setCoverSource('generated');
+      const kb = Math.max(1, Math.round(sizeBytes / 1024));
+      setFeedback({
+        type: 'info',
+        text: en
+          ? `${width}×${height} square Hero cover generated (${kb} KB JPEG) and uploaded to permanent storage. Previous unused covers for this article will be cleaned up.`
+          : `Cover bujur sangkar ${width}×${height} dari Gaya Hero berhasil dibuat (${kb} KB JPEG) dan diunggah permanen. Cover lama artikel yang tidak terpakai akan dibersihkan.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : en
+            ? 'Failed to generate Hero cover image.'
+            : 'Gagal membuat gambar cover dari Gaya Hero.',
+      });
+    } finally {
+      setGeneratingCover(false);
+    }
+  };
+
+  const handleClearCoverClick = () => {
+    const prevCover = coverImage.trim();
+    setCoverImage('');
+    setCoverSource(undefined);
+    if (!prevCover) return;
+    if (prevCover === initialSavedCoverRef.current) {
+      pendingRetireCoversRef.current.add(prevCover);
+    } else if (sessionUploadedCoversRef.current.has(prevCover)) {
+      sessionUploadedCoversRef.current.delete(prevCover);
+      void cleanupUnusedCoverUrl(prevCover, [initialSavedCoverRef.current], contentMd);
+    } else {
+      pendingRetireCoversRef.current.add(prevCover);
+    }
+  };
+
+  const handleCancelEditor = async () => {
+    const unsavedSessionCovers = Array.from(sessionUploadedCoversRef.current).filter(
+      (u) => u && u !== initialSavedCoverRef.current
+    );
+    for (const u of unsavedSessionCovers) {
+      await cleanupUnusedCoverUrl(u, [initialSavedCoverRef.current], contentMd);
+    }
+    sessionUploadedCoversRef.current.clear();
+    pendingRetireCoversRef.current.clear();
+    onCancel();
+  };
+
   const handleSubmitNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -546,6 +1015,7 @@ export function NoteEditor({
         type: 'error',
         text: en ? 'Note title is required.' : 'Judul catatan wajib diisi.',
       });
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     if (!contentMd.trim()) {
@@ -553,6 +1023,7 @@ export function NoteEditor({
         type: 'error',
         text: en ? 'Note content cannot be empty.' : 'Isi catatan masih kosong.',
       });
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
 
@@ -582,6 +1053,7 @@ export function NoteEditor({
             ? 'Invalid URL slug or reserved system route name. Use lowercase letters, numbers, and hyphens (-).'
             : 'Slug URL tidak valid atau menggunakan nama rute sistem yang dicadangkan. Gunakan huruf kecil, angka, dan tanda hubung (-).',
         });
+        formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
       finalSlug = rawSlug;
@@ -590,8 +1062,14 @@ export function NoteEditor({
     setSaving(true);
     setFeedback(null);
     try {
+      const h1Sanitized = sanitizeBodyHeadingsH1(contentMd, title.trim());
+      const cleanContentMd = (h1Sanitized.changed ? h1Sanitized.contentMd : contentMd).trim();
+      if (h1Sanitized.changed) {
+        setContentMd(cleanContentMd);
+      }
+
       const now = new Date().toISOString();
-      const lockedCount = countLockedBlocks(contentMd);
+      const lockedCount = countLockedBlocks(cleanContentMd);
 
       const pendingTags = tagInput.trim()
         ? tagInput
@@ -600,36 +1078,124 @@ export function NoteEditor({
             .filter(Boolean)
         : [];
       const finalTags = isNewbie
-        ? suggestSmartTagsFromContent(title, contentMd, 3, existingTags)
+        ? suggestSmartTagsFromContent(title, cleanContentMd, 3, existingTags, en)
         : Array.from(new Set([...tags, ...pendingTags]));
 
       const finalSummary = isNewbie
-        ? extractPublicExcerpt(contentMd, 158)
-        : summary.trim() || extractPublicExcerpt(contentMd, 158);
+        ? extractPublicExcerpt(cleanContentMd, 158)
+        : summary.trim() || extractPublicExcerpt(cleanContentMd, 158);
 
-      const finalCoverImage = isNewbie
-        ? await resolveAutoFeaturedImage(contentMd)
-        : coverImage.trim() || (await resolveAutoFeaturedImage(contentMd));
+      const inlineImages = extractPublicImages(cleanContentMd);
+      let finalCoverImage = coverImage.trim();
+      let finalCoverSource = finalCoverImage ? coverSource : undefined;
+
+      if (!finalCoverImage) {
+        if (inlineImages.length >= 2) {
+          finalCoverImage = (await resolveAutoFeaturedImage(cleanContentMd)) || '';
+          if (finalCoverImage) finalCoverSource = 'inline';
+        } else if (isNewbie && inlineImages.length === 1) {
+          const singleUrl = inlineImages[0];
+          const known = uploadedDimensionsRef.current.get(singleUrl);
+          const probed = known
+            ? { url: singleUrl, width: known.width, height: known.height }
+            : await probeImageDimensions(singleUrl);
+          if (probed && isWorthyFeaturedDimension(probed.width, probed.height)) {
+            uploadedDimensionsRef.current.set(singleUrl, {
+              width: probed.width,
+              height: probed.height,
+            });
+            finalCoverImage = probed.url;
+            finalCoverSource = 'inline';
+          }
+        }
+      }
+
+      const isLegacyNonJpegCover =
+        Boolean(finalCoverImage) && !/\.(?:jpe?g|png)(?:[?#].*)?$/i.test(finalCoverImage);
+      const shouldAutoGenerateCover = isNewbie
+        ? status === 'published' &&
+          ((!finalCoverImage) || (inlineImages.length === 0 && isLegacyNonJpegCover))
+        : !finalCoverImage &&
+          status === 'published' &&
+          autoGenerateHeroCover &&
+          inlineImages.length === 0;
+
+      if (shouldAutoGenerateCover) {
+        try {
+          const generated = await generateAndUploadHeroCover(
+            title,
+            finalSummary,
+            finalTags,
+            effectiveCoverResolution
+          );
+          finalCoverImage = generated.url;
+          finalCoverSource = 'generated';
+          setCoverImage(generated.url);
+          setCoverSource('generated');
+        } catch (coverErr) {
+          console.warn('Gagal auto-generate cover Hero saat publish:', coverErr);
+        }
+      }
+
+      if (finalCoverImage && !finalCoverSource && inlineImages.includes(finalCoverImage)) {
+        finalCoverSource = 'inline';
+      }
+
+      // Di Mode Pemula, pilih mode tampilan cover otomatis demi SEO & tata letak terbaik:
+      // - Artikel dengan gambar inline -> 'card-og-only' agar kartu & OG memakai gambar layak tanpa duplikasi poster di atas H1.
+      // - Artikel tanpa gambar inline -> 'poster' agar poster bujur sangkar Gaya Hero tampil di atas H1 + kartu + OG.
+      const finalCoverDisplayMode: CoverDisplayMode = isNewbie
+        ? inlineImages.length > 0
+          ? 'card-og-only'
+          : 'poster'
+        : coverDisplayMode;
+
+      const finalVisibility = normalizeArticleVisibility({
+        comments: visibilityComments,
+        toc: visibilityToc,
+        related: visibilityRelated,
+        affiliate: visibilityAffiliate,
+      });
 
       const notePayload: Note = {
         id: initialNote?.id || finalSlug,
         slug: finalSlug,
         title: title.trim(),
         summary: finalSummary,
-        contentMd: contentMd.trim(),
+        contentMd: cleanContentMd,
         tags: finalTags,
         status,
         hasLockedBlocks: lockedCount > 0,
         lockedCount,
-        coverImage: finalCoverImage,
+        coverImage: finalCoverImage || undefined,
+        coverDisplayMode: finalCoverImage ? finalCoverDisplayMode : undefined,
+        coverSource: finalCoverImage ? finalCoverSource : undefined,
+        ...(finalVisibility ? { visibility: finalVisibility } : {}),
         author: initialNote?.author || defaultAuthor || 'Developer Owner',
-        readingTimeMin: calculateReadingTime(contentMd),
+        readingTimeMin: calculateReadingTime(cleanContentMd),
         createdAt: initialNote?.createdAt || now,
         updatedAt: now,
         sha: initialNote?.sha,
       };
 
       const saved = await storage.saveNote(notePayload);
+
+      const obsoleteUrls = new Set<string>([
+        ...pendingRetireCoversRef.current,
+        ...sessionUploadedCoversRef.current,
+      ]);
+      if (initialSavedCoverRef.current && initialSavedCoverRef.current !== finalCoverImage) {
+        obsoleteUrls.add(initialSavedCoverRef.current);
+      }
+      for (const oldUrl of obsoleteUrls) {
+        if (oldUrl && oldUrl !== finalCoverImage) {
+          await cleanupUnusedCoverUrl(oldUrl, [finalCoverImage], cleanContentMd);
+        }
+      }
+      pendingRetireCoversRef.current.clear();
+      sessionUploadedCoversRef.current.clear();
+      initialSavedCoverRef.current = finalCoverImage;
+
       onSaveSuccess(saved);
     } catch (err) {
       setFeedback({
@@ -641,10 +1207,44 @@ export function NoteEditor({
     }
   };
 
-  const previewSegments = useMemo(() => splitContentSegments(contentMd), [contentMd]);
+  const liveBodyH1Check = useMemo(
+    () => inspectBodyHeadingsH1(contentMd, title),
+    [contentMd, title]
+  );
+
+  const handleQuickFixBodyH1 = () => {
+    const fixed = sanitizeBodyHeadingsH1(contentMd, title.trim());
+    if (!fixed.changed) return;
+    commitContentChange(fixed.contentMd, 0, 0, { discrete: true });
+    setFeedback({
+      type: 'info',
+      text: en
+        ? `Fixed body H1 headings (${fixed.removedLeadingH1 ? 'removed 1 duplicate leading H1, ' : ''}converted ${fixed.demotedCount} H1 heading(s) to H2).`
+        : `Berhasil merapikan H1 isi artikel (${fixed.removedLeadingH1 ? '1 H1 duplikat awal dihapus, ' : ''}${fixed.demotedCount} heading H1 diturunkan ke H2).`,
+    });
+  };
+
+  const previewSegments = useMemo(
+    () => splitContentSegments(sanitizeBodyHeadingsH1(contentMd, title).contentMd),
+    [contentMd, title]
+  );
+
+  const inheritedVisibility = useMemo(
+    () =>
+      resolveArticleVisibility(
+        { site: siteConfig, comments: commentsConfig },
+        { tags, visibility: undefined }
+      ),
+    [siteConfig, commentsConfig, tags]
+  );
+
+  const editorTextStats = useMemo(
+    () => computeEditorTextStats(contentMd),
+    [contentMd]
+  );
 
   return (
-    <form onSubmit={handleSubmitNote} className="space-y-6">
+    <form ref={formRef} onSubmit={handleSubmitNote} className="space-y-6 scroll-mt-20">
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
@@ -700,7 +1300,7 @@ export function NoteEditor({
 
           <button
             type="button"
-            onClick={onCancel}
+            onClick={handleCancelEditor}
             className="px-4 py-2 text-xs font-semibold rounded-lg border border-red-950/60 bg-red-800 hover:bg-red-900 text-white shadow-xs transition-colors min-h-[40px]"
           >
             {en ? 'Cancel' : 'Batal'}
@@ -797,7 +1397,7 @@ export function NoteEditor({
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                {en ? 'Publish' : 'Terbitkan'}
+                {en ? 'Publish' : 'Terbit'}
               </button>
               <button
                 type="button"
@@ -906,12 +1506,19 @@ export function NoteEditor({
                   className="flex-1 min-w-[120px] bg-transparent text-sm text-slate-900 dark:text-slate-100 focus:outline-none px-1"
                 />
               </div>
+              {tags.length > 3 && (
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                  {en
+                    ? 'Tip: Stick to 2–3 core tags per article to avoid duplicate archive pages in Google Search.'
+                    : 'Saran SEO: Gunakan maksimal 2–3 tag utama per artikel agar tidak memicu duplikasi halaman arsip & index bloat di Google.'}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  {en ? 'Publish Status' : 'Status Publikasi'}
+                  {en ? 'Post Status' : 'Status Tulisan'}
                 </label>
                 <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 min-h-[42px]">
                   <button
@@ -923,7 +1530,7 @@ export function NoteEditor({
                         : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
-                    Published
+                    {en ? 'Published' : 'Terbit'}
                   </button>
                   <button
                     type="button"
@@ -948,7 +1555,11 @@ export function NoteEditor({
                 <input
                   type="text"
                   value={coverImage}
-                  onChange={(e) => setCoverImage(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setCoverImage(nextVal);
+                    setCoverSource(nextVal.trim() ? 'manual' : undefined);
+                  }}
                   placeholder={en ? 'Auto if > 1 images...' : 'Otomatis jika > 1 gambar...'}
                   className="w-full px-3 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 min-h-[42px]"
                 />
@@ -977,10 +1588,302 @@ export function NoteEditor({
         </>
       )}
 
+      {/* Square Hero-Styled Featured Cover Panel (Advanced Mode Only; Beginner Mode is fully automated) */}
+      {editorExperienceMode === 'advanced' && (
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="w-24 h-24 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 flex items-center justify-center shadow-2xs">
+            {coverImage.trim() ? (
+              <img
+                src={coverImage.trim()}
+                alt={title || (en ? 'Cover preview' : 'Pratinjau sampul')}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="text-center px-2">
+                <Sparkles className="w-5 h-5 mx-auto text-slate-400 mb-1" />
+                <span className="block text-[10px] leading-tight text-slate-400 font-medium">
+                  1:1 Square
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+                  {en
+                    ? 'Square Featured Cover (Hero Theme & Font)'
+                    : 'Featured Image Bujur Sangkar (Gaya Hero Aktif)'}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {en
+                    ? `Renders your H1 title, tags, excerpt & author on a ${effectiveCoverResolution}×${effectiveCoverResolution} JPEG cover using the active Hero style.`
+                    : `Menangkap judul H1, kutipan, tag, tanggal & penulis ke gambar JPEG ${effectiveCoverResolution}×${effectiveCoverResolution} sesuai model, warna & font Hero.`}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                {en ? 'Cover Size:' : 'Ukuran Cover:'}
+              </span>
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+                {([540, 720, 1080] as const).map((sizeOption) => {
+                  const active = heroCoverResolution === sizeOption;
+                  return (
+                    <button
+                      key={sizeOption}
+                      type="button"
+                      onClick={() => handleSelectHeroCoverResolution(sizeOption)}
+                      aria-pressed={active}
+                      className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors tabular-nums ${
+                        active
+                          ? 'bg-slate-900 text-white dark:bg-blue-600'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {sizeOption}×{sizeOption}
+                      {sizeOption === 720 ? ' (Default)' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={generatingCover || saving}
+                onClick={handleGenerateHeroCoverClick}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white dark:bg-blue-600 hover:opacity-90 disabled:opacity-50 transition-opacity"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {generatingCover
+                    ? en
+                      ? `Generating ${effectiveCoverResolution}×${effectiveCoverResolution}...`
+                      : `Membuat Cover ${effectiveCoverResolution}×${effectiveCoverResolution}...`
+                    : coverImage.trim()
+                    ? en
+                      ? 'Regenerate Cover from Hero Style'
+                      : 'Buat Cover (lagi) dari Gaya Hero'
+                    : en
+                    ? 'Generate Cover from Hero Style'
+                    : 'Buat Cover dari Gaya Hero'}
+                </span>
+              </button>
+
+              {coverImage.trim() && (
+                <button
+                  type="button"
+                  onClick={handleClearCoverClick}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{en ? 'Clear Cover' : 'Hapus Cover'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoGenerateHeroCover}
+              onChange={(e) => handleToggleAutoHeroCover(e.target.checked)}
+              className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>
+              {en
+                ? 'Auto-generate square Hero cover on publish (if cover & article images are empty)'
+                : 'Otomatis buat cover bujur sangkar saat publish (jika coverImage & gambar artikel kosong)'}
+            </span>
+          </label>
+
+          <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setCoverDisplayMode('poster')}
+              aria-pressed={coverDisplayMode === 'poster'}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                coverDisplayMode === 'poster'
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {en
+                ? 'Poster Cover (Above H1 + Card & OG)'
+                : 'Poster Cover (Di atas H1 + Kartu & OG)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCoverDisplayMode('card-og-only')}
+              aria-pressed={coverDisplayMode === 'card-og-only'}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                coverDisplayMode === 'card-og-only'
+                  ? 'bg-slate-900 text-white dark:bg-blue-600'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {en
+                ? 'Card & Social OG Only (Hidden inside article)'
+                : 'Kartu Daftar & OG Saja (Tidak tampil di artikel)'}
+            </button>
+          </div>
+        </div>
+      </div>
+      )}
+
+      {/* Panel Visibilitas Fitur Artikel (Prioritas 1 — Per Postingan) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+              {en
+                ? 'Article Feature Visibility (Overrides Tag & Global)'
+                : 'Visibilitas Fitur Artikel (Prioritas Tertinggi)'}
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {en
+                ? 'Control Comments, Table of Contents, In-Body "Read Also", and Shopee Affiliate rotation for this post alone.'
+                : 'Atur tampilan Komentar, Daftar Isi (TOC), blok "Baca Juga", dan rotasi Shopee Affiliate khusus untuk artikel ini.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+          {(
+            [
+              {
+                key: 'comments' as const,
+                label: en ? 'Comments Section' : 'Bagian Komentar',
+                value: visibilityComments,
+                setter: setVisibilityComments,
+                inherited: inheritedVisibility.details.comments,
+              },
+              {
+                key: 'toc' as const,
+                label: en ? 'Table of Contents (TOC)' : 'Daftar Isi (TOC)',
+                value: visibilityToc,
+                setter: setVisibilityToc,
+                inherited: inheritedVisibility.details.toc,
+              },
+              {
+                key: 'related' as const,
+                label: en ? 'In-Body "Read Also"' : 'Blok "Baca Juga"',
+                value: visibilityRelated,
+                setter: setVisibilityRelated,
+                inherited: inheritedVisibility.details.related,
+              },
+              {
+                key: 'affiliate' as const,
+                label: 'Shopee Affiliate',
+                value: visibilityAffiliate,
+                setter: setVisibilityAffiliate,
+                inherited: inheritedVisibility.details.affiliate,
+              },
+            ] as const
+          ).map((item) => {
+            const inheritedStateText = item.inherited.enabled
+              ? en
+                ? 'Active'
+                : 'Aktif'
+              : en
+              ? 'Hidden'
+              : 'Nonaktif';
+            const inheritedSourceText =
+              item.inherited.source === 'tag-hide' || item.inherited.source === 'tag-show'
+                ? `${en ? 'Tag' : 'Tag'} #${item.inherited.matchedTags[0] || ''}`
+                : 'Global';
+            return (
+              <div
+                key={item.key}
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 space-y-1.5"
+              >
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {item.label}
+                </label>
+                <select
+                  value={item.value}
+                  onChange={(e) => item.setter(e.target.value as VisibilityRuleMode)}
+                  className={`w-full px-2.5 py-2 text-xs rounded-lg border bg-white dark:bg-slate-900 ${
+                    item.value === 'hide'
+                      ? 'border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold'
+                      : item.value === 'show'
+                      ? 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <option value="inherit">
+                    {en ? 'Follow Tag / Global' : 'Ikuti Tag / Global'}
+                  </option>
+                  <option value="show">{en ? 'Show' : 'Tampilkan'}</option>
+                  <option value="hide">
+                    {item.key === 'affiliate'
+                      ? en
+                        ? 'Exclude from Shopee rotation'
+                        : 'Kecualikan dari rotasi Shopee Affiliate'
+                      : en
+                      ? 'Hide'
+                      : 'Sembunyikan'}
+                  </option>
+                </select>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {item.value === 'inherit'
+                    ? en
+                      ? `Effective: ${inheritedStateText} (${inheritedSourceText})`
+                      : `Efektif: ${inheritedStateText} (${inheritedSourceText})`
+                    : item.value === 'show'
+                    ? en
+                      ? 'Forced visible on this article'
+                      : 'Dipaksa tampil di artikel ini'
+                    : item.key === 'affiliate'
+                    ? en
+                      ? 'Excluded from Shopee Affiliate rotation'
+                      : 'Dikecualikan dari rotasi Shopee Affiliate'
+                    : en
+                    ? 'Forced hidden on this article'
+                    : 'Dipaksa tersembunyi di artikel ini'}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Editorial Toolbar */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-3 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={handleEditorUndo}
+              disabled={!canUndo}
+              aria-label={en ? 'Undo last edit (Ctrl+Z)' : 'Urungkan perubahan terakhir (Ctrl+Z)'}
+              title={en ? 'Undo (Ctrl+Z)' : 'Undo / Urungkan (Ctrl+Z)'}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Undo</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleEditorRedo}
+              disabled={!canRedo}
+              aria-label={en ? 'Redo last undone edit (Ctrl+Y)' : 'Ulangi perubahan (Ctrl+Y)'}
+              title={en ? 'Redo (Ctrl+Y)' : 'Redo / Ulangi (Ctrl+Y)'}
+              className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none transition-colors"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+
+            <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" aria-hidden="true" />
+
             <button
               type="button"
               onClick={() => wrapSelection('## ', '', en ? 'Subtitle' : 'Subjudul')}
@@ -1084,6 +1987,47 @@ export function NoteEditor({
               <Lock className="w-3.5 h-3.5" />
               <span>{en ? 'Lock Section (Padlock)' : 'Kunci Bagian (Gembok)'}</span>
             </button>
+
+            {/* Tombol Sisipkan Widget Interaktif (Opsi 1 — Kalkulator / Converter / Excel JS) */}
+            <button
+              type="button"
+              onClick={handleOpenWidgetModal}
+              title={
+                en
+                  ? 'Insert an isolated interactive tool block (calculator, converter, or JS Excel generator) with SEO & AdSense safety'
+                  : 'Sisipkan blok alat interaktif terisolasi (kalkulator, converter, atau generator Excel JS) yang aman untuk SEO & AdSense'
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-500 transition-colors whitespace-nowrap"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>{en ? 'Interactive Tool (PoC)' : 'Widget Alat JS (PoC)'}</span>
+            </button>
+
+            {/* Link ke Tahap 3 — Poles & Sunting Draf Artikel Hasil AI (khusus saat mengedit artikel yang sudah ada) */}
+            {isEditing && onOpenStage3Polish && (
+              <>
+                <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenStage3Polish({
+                      title,
+                      contentMd,
+                      slug: initialNote?.slug,
+                    })
+                  }
+                  title={
+                    en
+                      ? 'Stage 3 — Polish & Human-Edit AI Draft (loads this article into Stage 3)'
+                      : 'Tahap 3 — Poles & Sunting Draf Artikel Hasil AI (bawa teks artikel ini ke Tahap 3)'
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>{en ? 'Stage 3 — Polish AI Draft' : 'Tahap 3 — Poles Artikel'}</span>
+                </button>
+              </>
+            )}
           </div>
 
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-1">
@@ -1157,6 +2101,27 @@ export function NoteEditor({
           </div>
         )}
 
+        {/* Live H1 body detection bar */}
+        {liveBodyH1Check.hasIssues && (
+          <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                {en
+                  ? `Detected ${liveBodyH1Check.totalH1Count} body H1 heading(s) (# / === / <h1>). Your article title already generates the single H1 — saving automatically converts these to H2 (##) while keeping # inside code blocks untouched.`
+                  : `Terdeteksi ${liveBodyH1Check.totalH1Count} heading H1 (# / === / <h1>) di dalam isi artikel. Judul sudah menjadi H1 tunggal — saat disimpan otomatis dirapikan ke H2 (##) tanpa mengubah # di blok kode.`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleQuickFixBodyH1}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              {en ? 'Fix Now (H1 → H2)' : 'Rapikan Sekarang (H1 → H2)'}
+            </button>
+          </div>
+        )}
+
         {editorTab === 'write' ? (
           <div
             onDragOver={(e) => e.preventDefault()}
@@ -1170,7 +2135,37 @@ export function NoteEditor({
             <textarea
               ref={textareaRef}
               value={contentMd}
-              onChange={(e) => setContentMd(e.target.value)}
+              onChange={(e) => {
+                const target = e.target;
+                const nativeEvt = e.nativeEvent as InputEvent | undefined;
+                const inputType = nativeEvt?.inputType || '';
+                const insertedNewline =
+                  inputType === 'insertLineBreak' ||
+                  inputType === 'insertParagraph' ||
+                  (nativeEvt?.data ? nativeEvt.data.includes('\n') : false);
+                const discrete =
+                  inputType === 'insertFromPaste' ||
+                  inputType === 'insertFromDrop' ||
+                  inputType === 'deleteByCut';
+                commitContentChange(
+                  target.value,
+                  target.selectionStart ?? target.value.length,
+                  target.selectionEnd ?? target.value.length,
+                  { discrete, insertedNewline }
+                );
+              }}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+                  const key = e.key.toLowerCase();
+                  if (key === 'z' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleEditorUndo();
+                  } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+                    e.preventDefault();
+                    handleEditorRedo();
+                  }
+                }
+              }}
               onPaste={handleTextareaPaste}
               rows={18}
               placeholder={
@@ -1188,8 +2183,8 @@ export function NoteEditor({
               </span>
               <span>
                 {en
-                  ? `${countLockedBlocks(contentMd)} locked blocks · Est. ${calculateReadingTime(contentMd)} min read`
-                  : `${countLockedBlocks(contentMd)} blok terkunci · Estimasi ${calculateReadingTime(contentMd)} menit baca`}
+                  ? `${countLockedBlocks(contentMd)} locked · ${countWidgetBlocks(contentMd)} interactive widgets · Est. ${calculateReadingTime(contentMd)} min read`
+                  : `${countLockedBlocks(contentMd)} blok terkunci · ${countWidgetBlocks(contentMd)} widget interaktif · Estimasi ${calculateReadingTime(contentMd)} menit baca`}
               </span>
             </div>
           </div>
@@ -1208,6 +2203,13 @@ export function NoteEditor({
                       block={seg.lockedBlock}
                       language={language}
                     />
+                  ) : seg.type === 'widget' && seg.widgetBlock ? (
+                    <InteractiveWidgetCard
+                      key={`${seg.widgetBlock.id}-${idx}`}
+                      block={seg.widgetBlock}
+                      language={language}
+                      isDark={isDark}
+                    />
                   ) : (
                     <div
                       key={`prev-${idx}`}
@@ -1220,6 +2222,243 @@ export function NoteEditor({
             )}
           </div>
         )}
+
+        {/* Auto Counter Bar (Paling Bawah Text Editor — Mengikuti Palet Aktif) */}
+        {(() => {
+          const shortPct =
+            editorTextStats.totalSentences > 0
+              ? Math.round((editorTextStats.shortSentences / editorTextStats.totalSentences) * 100)
+              : 0;
+          const longPct = editorTextStats.totalSentences > 0 ? 100 - shortPct : 0;
+          const avgWordsPerPara =
+            editorTextStats.paragraphs > 0
+              ? Math.round(editorTextStats.words / editorTextStats.paragraphs)
+              : 0;
+
+          return (
+            <div
+              aria-label={en ? 'Text Editor Auto Counter' : 'Auto Counter Text Editor'}
+              className="ml-counter-shell px-4 py-3 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums space-y-2.5"
+            >
+              {/* Micro Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full ml-counter-live-dot ${
+                      editorTextStats.characters > 0 ? 'animate-pulse' : 'opacity-45'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-display font-bold uppercase tracking-wider text-[10px] ml-accent-text">
+                    {en ? 'Live Auto Counter' : 'Auto Counter Langsung'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                  {editorTextStats.totalSentences > 0 ? (
+                    <span>
+                      {en
+                        ? `Sentence rhythm: ${shortPct}% short · ${longPct}% long`
+                        : `Ritme kalimat: ${shortPct}% pendek · ${longPct}% panjang`}
+                    </span>
+                  ) : (
+                    <span>
+                      {en
+                        ? 'Metrics update automatically as you type'
+                        : 'Statistik terhitung otomatis saat menulis'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 6 Palette-Adaptive Live Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-stretch">
+                {/* 1. Characters */}
+                <div
+                  title={
+                    en
+                      ? `${editorTextStats.characters} total characters (${editorTextStats.charactersNoSpaces} without spaces)`
+                      : `${editorTextStats.characters} total karakter (${editorTextStats.charactersNoSpaces} tanpa spasi)`
+                  }
+                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon">
+                      <Type className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                      {editorTextStats.characters.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {en ? 'Characters' : 'Karakter'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {editorTextStats.charactersNoSpaces.toLocaleString()}{' '}
+                      {en ? 'no space' : 'tanpa spasi'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 2. Words */}
+                <div
+                  title={en ? 'Total readable words' : 'Total kata terbaca'}
+                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon ml-counter-icon--alt">
+                      <FileText className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
+                      {editorTextStats.words.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {en ? 'Words' : 'Kata'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      ~{calculateReadingTime(contentMd)} {en ? 'min read' : 'mnt baca'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 3. Long Sentences */}
+                <div
+                  title={
+                    en
+                      ? `Long sentences (more than ${SHORT_SENTENCE_MAX_WORDS} words)`
+                      : `Kalimat panjang (lebih dari ${SHORT_SENTENCE_MAX_WORDS} kata)`
+                  }
+                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon ml-counter-icon--alt">
+                      <AlignLeft className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
+                      {editorTextStats.longSentences.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {en ? 'Long Sent.' : 'Klm. Panjang'}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        &gt;{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                      <div
+                        className="h-full ml-counter-meter-fill--alt rounded-full transition-all duration-300"
+                        style={{ width: `${longPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Short Sentences */}
+                <div
+                  title={
+                    en
+                      ? `Short sentences (${SHORT_SENTENCE_MAX_WORDS} words or fewer)`
+                      : `Kalimat pendek (${SHORT_SENTENCE_MAX_WORDS} kata atau kurang)`
+                  }
+                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon">
+                      <Zap className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                      {editorTextStats.shortSentences.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {en ? 'Short Sent.' : 'Klm. Pendek'}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        ≤{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                      <div
+                        className="h-full ml-counter-meter-fill rounded-full transition-all duration-300"
+                        style={{ width: `${shortPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Paragraphs */}
+                <div
+                  title={en ? 'Total paragraphs' : 'Jumlah paragraf'}
+                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon">
+                      <Pilcrow className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                      {editorTextStats.paragraphs.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {en ? 'Paragraphs' : 'Paragraf'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {avgWordsPerPara > 0
+                        ? `~${avgWordsPerPara} ${en ? 'w/p' : 'k/prg'}`
+                        : en
+                        ? '0 w/p'
+                        : '0 k/prg'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 6. a-zA-Z vs non a-zA-Z Ratio */}
+                <div
+                  title={
+                    en
+                      ? `ASCII letters a-zA-Z (${editorTextStats.alphaChars}) vs non a-zA-Z characters (${editorTextStats.nonAlphaChars})`
+                      : `Huruf a-zA-Z (${editorTextStats.alphaChars}) vs karakter non a-zA-Z (${editorTextStats.nonAlphaChars})`
+                  }
+                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="ml-counter-icon ml-counter-icon--alt">
+                      <Percent className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-xs font-extrabold ml-counter-value whitespace-nowrap leading-none">
+                      {editorTextStats.alphaRatioLabel}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        a-zA-Z : non
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {editorTextStats.alphaChars}:{editorTextStats.nonAlphaChars}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                      <div
+                        className="h-full ml-counter-meter-fill rounded-full transition-all duration-300"
+                        style={{ width: `${editorTextStats.alphaPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Modal Sisipkan Blok Gembok (AES-GCM) */}
@@ -1544,6 +2783,174 @@ export function NoteEditor({
                       : en
                       ? 'Insert into Editor'
                       : 'Sisipkan ke Editor'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Widget Interaktif Terisolasi (Opsi 1 PoC) */}
+      {widgetModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Cpu className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    {en
+                      ? 'Insert Isolated Interactive Widget (Option 1 PoC)'
+                      : 'Sisipkan Widget Alat Interaktif Terisolasi (PoC Opsi 1)'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {en
+                    ? 'Runs inside a sandboxed iframe with theme sync & zero-CLS auto-height. Excluded from meta snippets, TOC, and mid-article ad splits, while automatically emitting WebApplication JSON-LD.'
+                    : 'Berjalan di dalam kotak terisolasi (sandboxed iframe) dengan sinkron tema & tinggi otomatis anti-CLS. Kode JS diabaikan dari cuplikan meta, TOC, dan pemecah iklan tengah artikel, serta otomatis menambahkan Schema WebApplication.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWidgetModalOpen(false)}
+                aria-label={en ? 'Close' : 'Tutup'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Pilihan Preset PoC Jenius */}
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                {en
+                  ? 'Ready-to-Run Proof of Concept Presets (Zero External CDN):'
+                  : 'Preset Proof of Concept Siap Uji (Tanpa CDN Eksternal):'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {WIDGET_POC_PRESETS.map((preset) => {
+                  const active = selectedPocId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleLoadWidgetPreset(preset)}
+                      className={`text-left p-3 rounded-xl border transition-colors ${
+                        active
+                          ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30'
+                          : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {en ? preset.labelEn : preset.labelId}
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                        {en ? preset.descriptionEn : preset.descriptionId}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Pengaturan Metadata & Schema Widget */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {en ? 'Widget Header Title' : 'Judul Header Alat'}
+                </label>
+                <input
+                  type="text"
+                  value={widgetTitle}
+                  onChange={(e) => setWidgetTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {en ? 'Initial Height (px)' : 'Tinggi Awal (px)'}
+                </label>
+                <input
+                  type="number"
+                  min={220}
+                  max={1600}
+                  value={widgetHeight}
+                  onChange={(e) => setWidgetHeight(Number(e.target.value) || 520)}
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  {en ? 'Schema.org Category' : 'Kategori Schema.org'}
+                </label>
+                <select
+                  value={widgetSchemaType}
+                  onChange={(e) => setWidgetSchemaType(e.target.value)}
+                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                >
+                  <option value="UtilitiesApplication">UtilitiesApplication</option>
+                  <option value="FinancialProduct">FinancialProduct</option>
+                  <option value="BusinessApplication">BusinessApplication</option>
+                  <option value="EducationalApplication">EducationalApplication</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Kode HTML + CSS + JS Widget */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {en
+                  ? 'Widget Code (HTML + <style> + <script>)'
+                  : 'Kode Widget (HTML + <style> + <script>)'}
+              </label>
+              <textarea
+                rows={11}
+                value={widgetCode}
+                onChange={(e) => setWidgetCode(e.target.value)}
+                spellCheck={false}
+                className="w-full p-3 text-xs font-mono leading-relaxed rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              />
+            </div>
+
+            {/* Aksi Modal */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const chosen =
+                    WIDGET_POC_PRESETS.find((p) => p.id === selectedPocId) || WIDGET_POC_PRESETS[0];
+                  handleLoadFullPocSeoArticle(chosen);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {en
+                    ? 'Load Full SEO + AdSense PoC Article & Preview'
+                    : 'Muat Artikel PoC SEO Lengkap + Buka Pratinjau'}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setWidgetModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {en ? 'Cancel' : 'Batal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleInsertWidgetBlock}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
+                >
+                  {en ? 'Insert Widget into Article' : 'Sisipkan Widget ke Artikel'}
                 </button>
               </div>
             </div>

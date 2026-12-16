@@ -1,5 +1,5 @@
-import { Check, Menu, Monitor, Moon, RotateCcw, Smartphone, Sun, Type } from 'lucide-react';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Check, Eye, Menu, Monitor, Moon, RotateCcw, Smartphone, Sun, Type } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { generateHarmonizedHeroPalette } from '../lib/heroThemes';
 import { isEnglishLang } from '../lib/i18n';
 import {
@@ -10,6 +10,11 @@ import {
   extractLogoMonogram,
 } from '../lib/logoThemes';
 import { LOGO_STYLE_OPTIONS, THEME_PALETTES } from '../lib/palettes';
+import {
+  DEFAULT_READING_FONT_PRESET,
+  READING_FONT_PRESET_OPTIONS,
+  resolveReadingFontPreset,
+} from '../lib/readingTypography';
 import type {
   DevLogConfig,
   LogoFontId,
@@ -17,6 +22,7 @@ import type {
   LogoSloganLayoutId,
   LogoStyleMode,
   LogoWordmarkMode,
+  ReadingFontPresetId,
 } from '../types/note';
 import { BrandLogo } from './BrandLogo';
 
@@ -24,6 +30,7 @@ interface LogoCustomizerProps {
   site: DevLogConfig['site'];
   isDark: boolean;
   compact?: boolean;
+  standalone?: boolean;
   onUpdateLogo: (
     patch: Partial<
       Pick<
@@ -34,6 +41,7 @@ interface LogoCustomizerProps {
         | 'logoSloganLayout'
         | 'logoSloganFont'
         | 'logoWordmarkMode'
+        | 'readingFontPreset'
       >
     >,
     immediateRemote?: boolean
@@ -252,11 +260,13 @@ export function LogoCustomizer({
   site,
   isDark,
   compact = false,
+  standalone = false,
   onUpdateLogo,
 }: LogoCustomizerProps) {
   const en = isEnglishLang(site.language);
   const [previewDark, setPreviewDark] = useState<boolean>(isDark);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const previewPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPreviewDark(isDark);
@@ -267,6 +277,8 @@ export function LogoCustomizer({
   const activeSloganLayout: LogoSloganLayoutId = site.logoSloganLayout || 'stacked-below';
   const activeSloganFont: LogoSloganFontId = site.logoSloganFont || 'auto';
   const activeWordmarkMode: LogoWordmarkMode = site.logoWordmarkMode || 'solid';
+  const activeReadingPresetMeta = resolveReadingFontPreset(site.readingFontPreset);
+  const activeReadingPreset: ReadingFontPresetId = activeReadingPresetMeta.id;
 
   const activeStyleMeta =
     LOGO_STYLE_OPTIONS.find((o) => o.id === activeStyle) || LOGO_STYLE_OPTIONS[0];
@@ -300,19 +312,45 @@ export function LogoCustomizer({
     activeFont !== 'auto' ||
     activeSloganLayout !== 'stacked-below' ||
     activeSloganFont !== 'auto' ||
-    activeWordmarkMode !== 'solid';
+    activeWordmarkMode !== 'solid' ||
+    activeReadingPreset !== DEFAULT_READING_FONT_PRESET;
 
   return (
-    <div className="pt-4 border-t border-violet-200/70 dark:border-violet-800/40 space-y-5">
-      {/* Studio Header & Quick Dropdowns */}
+    <div
+      className={
+        standalone
+          ? 'space-y-5'
+          : !compact
+          ? 'space-y-5'
+          : 'pt-4 border-t border-violet-200/70 dark:border-violet-800/40 space-y-5'
+      }
+    >
+      {/* Studio Header, Quick Dropdowns & Live Navbar Preview */}
+      <div
+        className={
+          !compact
+            ? 'rounded-xl border border-amber-200/90 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/25 p-5 sm:p-6 space-y-4'
+            : 'space-y-5'
+        }
+      >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h4 className="text-sm font-display font-bold text-slate-900 dark:text-white">
+          <h3
+            className={
+              compact
+                ? 'text-base font-display font-bold text-slate-900 dark:text-white'
+                : 'text-lg sm:text-xl font-display font-extrabold tracking-tight text-amber-950 dark:text-amber-50 leading-snug'
+            }
+          >
             {en
-              ? 'Logo Styling, Brand Fonts & Slogan Layout Studio'
-              : 'Gaya Logo Header, Tipografi Font & Layout Teks Slogan'}
-          </h4>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              ? compact
+                ? 'Logo Styling, Brand Fonts & Slogan Layout Studio'
+                : '5. Logo Style, Slogan & Brand Fonts'
+              : compact
+              ? 'Gaya Logo Header, Tipografi Font & Layout Teks Slogan'
+              : '5. Gaya Logo, Slogan, & Font'}
+          </h3>
+          <p className="text-xs sm:text-[13px] text-slate-700 dark:text-slate-200/90 mt-1 leading-relaxed">
             {en
               ? 'Pair your header wordmark and slogan with curated layouts and expressive Google Fonts, then inspect live desktop/mobile previews.'
               : 'Padukan bentuk emblem logo, pilihan font kontemporer, serta tata letak teks slogan lalu uji langsung di pratinjau desktop maupun mobile.'}
@@ -363,7 +401,10 @@ export function LogoCustomizer({
       </div>
 
       {/* LIVE NAVBAR PREVIEW PANEL */}
-      <div className="rounded-xl border border-slate-300/80 dark:border-slate-700 overflow-hidden bg-slate-100 dark:bg-slate-950">
+      <div
+        ref={previewPanelRef}
+        className="rounded-xl border border-slate-300/80 dark:border-slate-700 overflow-hidden bg-slate-100 dark:bg-slate-950"
+      >
         <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
             <span>{en ? 'Live Navbar Logo Preview' : 'Pratinjau Langsung Logo Header'}</span>
@@ -387,6 +428,7 @@ export function LogoCustomizer({
                       logoSloganLayout: 'stacked-below',
                       logoSloganFont: 'auto',
                       logoWordmarkMode: 'solid',
+                      readingFontPreset: DEFAULT_READING_FONT_PRESET,
                     },
                     true
                   )
@@ -457,7 +499,7 @@ export function LogoCustomizer({
         </div>
 
         {/* Simulated Navbar Header Canvas */}
-        <div className="p-4 sm:p-5 flex justify-center">
+        <div className="p-2.5 sm:p-5 flex justify-center">
           <div
             style={previewCssVars}
             className={`w-full transition-all duration-200 rounded-xl border px-4 sm:px-5 min-h-[68px] py-2.5 flex items-center justify-between gap-4 ${
@@ -523,24 +565,45 @@ export function LogoCustomizer({
           </p>
         )}
       </div>
+      </div>
 
       {/* GRID PILIHAN GAYA MARK & WORDMARK LOGO (9 KARTU) */}
-      <div className="space-y-2.5">
-        <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-          {en ? '1. Choose Logo Mark & Wordmark Style' : '1. Pilih Gaya Emblem & Wordmark Logo'}
-        </span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+      <div
+        className={
+          !compact
+            ? 'rounded-xl border border-violet-200/90 dark:border-violet-800/60 bg-violet-50/80 dark:bg-violet-950/25 p-3.5 sm:p-5 lg:p-6 space-y-2.5 lg:space-y-3'
+            : 'space-y-2.5'
+        }
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+            {en ? '1. Choose Logo Mark & Wordmark Style' : '1. Pilih Gaya Emblem & Wordmark Logo'}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              previewPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }
+            className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+          >
+            <span>↑ {en ? 'Preview' : 'Pratinjau'}</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 gap-2 lg:gap-2.5">
           {LOGO_STYLE_OPTIONS.map((opt) => {
             const selected = activeStyle === opt.id;
+            const titleText = en ? opt.labelEn : opt.label;
+            const descText = en ? opt.descriptionEn : opt.description;
             return (
               <button
                 key={opt.id}
                 type="button"
+                title={`${titleText} — ${descText}`}
                 onClick={() => onUpdateLogo({ logoStyle: opt.id }, true)}
                 aria-pressed={selected}
-                className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 ${
+                className={`p-2 sm:p-2.5 lg:p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 lg:gap-2 ${
                   selected
-                    ? 'ml-accent-border ring-2 ring-[var(--ml-accent)] bg-white dark:bg-slate-900'
+                    ? 'ml-accent-border ring-2 ring-[var(--ml-accent)] bg-white dark:bg-slate-900 shadow-xs'
                     : 'border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
@@ -553,15 +616,15 @@ export function LogoCustomizer({
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <p className="text-xs font-display font-bold text-slate-900 dark:text-white leading-snug">
-                      {en ? opt.labelEn : opt.label}
+                  <div className="flex items-start justify-between gap-1">
+                    <p className="text-[11px] sm:text-xs font-display font-bold text-slate-900 dark:text-white leading-tight line-clamp-2">
+                      {titleText}
                     </p>
-                    {selected && <Check className="w-3.5 h-3.5 ml-accent-text shrink-0" />}
+                    {selected && <Check className="w-3.5 h-3.5 ml-accent-text shrink-0 mt-0.5" />}
                   </div>
                   {!compact && (
-                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-snug line-clamp-2">
-                      {en ? opt.descriptionEn : opt.description}
+                    <p className="hidden lg:block mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-snug line-clamp-2">
+                      {descText}
                     </p>
                   )}
                 </div>
@@ -572,22 +635,41 @@ export function LogoCustomizer({
       </div>
 
       {/* GRID PILIHAN LAYOUT SLOGAN (6 KARTU) */}
-      <div className="space-y-2.5">
-        <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-          {en ? '2. Choose Slogan Layout & Position' : '2. Pilih Gaya Layout & Posisi Slogan'}
-        </span>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+      <div
+        className={
+          !compact
+            ? 'rounded-xl border border-teal-200/90 dark:border-teal-800/60 bg-teal-50/80 dark:bg-teal-950/25 p-3.5 sm:p-5 lg:p-6 space-y-2.5 lg:space-y-3'
+            : 'space-y-2.5'
+        }
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+            {en ? '2. Choose Slogan Layout & Position' : '2. Pilih Gaya Layout & Posisi Slogan'}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              previewPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }
+            className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+          >
+            <span>↑ {en ? 'Preview' : 'Pratinjau'}</span>
+          </button>
+        </div>
+        <div className="grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2 lg:gap-2.5">
           {LOGO_SLOGAN_LAYOUT_OPTIONS.map((layout) => {
             const selected = activeSloganLayout === layout.id;
+            const layoutName = en ? layout.nameEn : layout.nameId;
             return (
               <button
                 key={layout.id}
                 type="button"
+                title={layoutName}
                 onClick={() => onUpdateLogo({ logoSloganLayout: layout.id }, true)}
                 aria-pressed={selected}
-                className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 ${
+                className={`p-2 sm:p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1.5 lg:gap-2 ${
                   selected
-                    ? 'ml-accent-border ring-2 ring-[var(--ml-accent)] bg-white dark:bg-slate-900'
+                    ? 'ml-accent-border ring-2 ring-[var(--ml-accent)] bg-white dark:bg-slate-900 shadow-xs'
                     : 'border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 hover:border-slate-300 dark:hover:border-slate-700'
                 }`}
               >
@@ -599,8 +681,8 @@ export function LogoCustomizer({
                   />
                 </div>
                 <div className="flex items-start justify-between gap-1">
-                  <p className="text-[11px] font-display font-bold text-slate-900 dark:text-white leading-snug">
-                    {en ? layout.nameEn : layout.nameId}
+                  <p className="text-[11px] font-display font-bold text-slate-900 dark:text-white leading-tight line-clamp-2">
+                    {layoutName}
                   </p>
                   {selected && <Check className="w-3.5 h-3.5 ml-accent-text shrink-0 mt-0.5" />}
                 </div>
@@ -613,7 +695,13 @@ export function LogoCustomizer({
       {/* SLOGAN INPUT + FONT PAIRING + WORDMARK TONE */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Slogan Input & Slogan Font */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/85 p-4 space-y-3">
+        <div
+          className={
+            !compact
+              ? 'rounded-xl border border-sky-200/90 dark:border-sky-800/60 bg-sky-50/80 dark:bg-sky-950/25 p-5 space-y-3'
+              : 'rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/85 p-4 space-y-3'
+          }
+        >
           <div>
             <label
               htmlFor={compact ? 'newbie-slogan' : 'logo-slogan-input'}
@@ -660,7 +748,13 @@ export function LogoCustomizer({
         </div>
 
         {/* Wordmark Accent Mode & Font Family */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/85 p-4 space-y-3">
+        <div
+          className={
+            !compact
+              ? 'rounded-xl border border-indigo-200/90 dark:border-indigo-800/60 bg-indigo-50/80 dark:bg-indigo-950/25 p-5 space-y-3'
+              : 'rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/85 p-4 space-y-3'
+          }
+        >
           <div className="flex items-center gap-1.5">
             <Type className="w-4 h-4 ml-accent-text shrink-0" />
             <span className="text-xs font-semibold text-slate-900 dark:text-white">
@@ -704,6 +798,191 @@ export function LogoCustomizer({
                 : 'Tips: Coba "Kontras Berat + Miring" dengan font Fraunces atau Bricolage Grotesque untuk kesan majalah modern.'}
             </p>
           )}
+        </div>
+      </div>
+
+      {/* 3. PAKET UKURAN DEFAULT TEKS ARTIKEL & DAFTAR ISI (TOC) */}
+      <div
+        className={
+          !compact
+            ? 'rounded-xl border border-emerald-200/90 dark:border-emerald-800/60 bg-emerald-50/80 dark:bg-emerald-950/25 p-4 sm:p-5 lg:p-6 space-y-4'
+            : 'rounded-xl border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/85 p-4 space-y-3.5'
+        }
+      >
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Eye className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span className="block text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white">
+                {en
+                  ? '3. Default Article Body & Table of Contents (TOC) Font Size'
+                  : '3. Ukuran Default Teks Body Artikel & Daftar Isi (TOC)'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {en
+                ? 'Choose the initial typography package tuned for your primary audience eye comfort. Visitors can still scale text further anytime using the A+ button.'
+                : 'Pilih paket ukuran huruf awal untuk isi artikel dan TOC sesuai kenyamanan mata audiens utama. Pembaca tetap bisa memperbesar ukuran lewat tombol A+ di navbar.'}
+            </p>
+          </div>
+          <span className="text-[11px] font-mono font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums shrink-0">
+            {en ? 'Active:' : 'Aktif:'}{' '}
+            {en ? activeReadingPresetMeta.nameEn : activeReadingPresetMeta.nameId} (
+            {activeReadingPresetMeta.bodyPx}px / {activeReadingPresetMeta.tocItemPx}px)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+          {READING_FONT_PRESET_OPTIONS.map((preset) => {
+            const selected = activeReadingPreset === preset.id;
+            const title = en ? preset.nameEn : preset.nameId;
+            const audience = en ? preset.audienceEn : preset.audienceId;
+            const desc = en ? preset.descriptionEn : preset.descriptionId;
+            const isDefault = preset.id === DEFAULT_READING_FONT_PRESET;
+
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onUpdateLogo({ readingFontPreset: preset.id }, true)}
+                aria-pressed={selected}
+                className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-3 ${
+                  selected
+                    ? 'ml-accent-border ring-2 ring-[var(--ml-accent)] bg-white dark:bg-slate-900 shadow-xs'
+                    : 'border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/75 hover:border-slate-300 dark:hover:border-slate-700'
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-display font-bold text-slate-900 dark:text-white">
+                          {title}
+                        </span>
+                        {isDefault && (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                            · {en ? 'Default' : 'Bawaan'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        {audience}
+                      </p>
+                    </div>
+                    {selected && <Check className="w-4 h-4 ml-accent-text shrink-0 mt-0.5" />}
+                  </div>
+
+                  {/* Mini proportional visual sample inside card */}
+                  <div className="rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 px-2.5 py-2 space-y-1">
+                    <div
+                      className="font-semibold text-slate-700 dark:text-slate-200 truncate"
+                      style={{ fontSize: `${Math.round(preset.tocItemPx * 0.82)}px` }}
+                    >
+                      01. {en ? 'Table of Contents' : 'Daftar Isi Artikel'}
+                    </div>
+                    <div
+                      className="text-slate-600 dark:text-slate-300 leading-snug line-clamp-2"
+                      style={{ fontSize: `${Math.round(preset.bodyPx * 0.8)}px` }}
+                    >
+                      {en
+                        ? 'Clear article body paragraph preview for comfortable reading.'
+                        : 'Contoh paragraf isi artikel yang nyaman dibaca.'}
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                    {desc}
+                  </p>
+                </div>
+
+                <div className="pt-2 border-t border-slate-200/75 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-700 dark:text-slate-300 tabular-nums">
+                  <span>Body {preset.bodyPx}px</span>
+                  <span>TOC {preset.tocItemPx}px</span>
+                  <span>LH {preset.bodyLineHeight}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* True-Scale 1:1 Preview Box */}
+        <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-950/90 p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-slate-200 dark:border-slate-800">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              {en
+                ? `Live 1:1 Reading Scale Preview — ${activeReadingPresetMeta.nameEn}`
+                : `Pratinjau Skala Nyata (1:1) — Paket ${activeReadingPresetMeta.nameId}`}
+            </span>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              Body {activeReadingPresetMeta.bodyPx}px · TOC {activeReadingPresetMeta.tocItemPx}px /{' '}
+              {activeReadingPresetMeta.tocSubPx}px
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+            {/* Simulated TOC Card */}
+            <div className="md:col-span-5 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50/70 dark:bg-slate-900/70">
+              <div
+                className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 font-bold uppercase tracking-[0.14em] text-slate-800 dark:text-slate-100"
+                style={{ fontSize: `${activeReadingPresetMeta.tocHeaderPx}px` }}
+              >
+                {en ? 'Page Contents' : 'Isi Artikel'}
+              </div>
+              <div className="px-3 py-2 space-y-1.5">
+                <div className="flex items-baseline gap-2">
+                  <span
+                    className="font-bold tabular-nums ml-accent-text"
+                    style={{ fontSize: `${activeReadingPresetMeta.tocIndexPx}px` }}
+                  >
+                    01.
+                  </span>
+                  <span
+                    className="font-bold text-slate-900 dark:text-slate-100 leading-snug"
+                    style={{ fontSize: `${activeReadingPresetMeta.tocItemPx}px` }}
+                  >
+                    {en ? 'Core Reading Comfort Principles' : 'Prinsip Kenyamanan Membaca'}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2 pl-3">
+                  <span
+                    className="font-bold tabular-nums text-slate-400"
+                    style={{ fontSize: `${activeReadingPresetMeta.tocIndexPx}px` }}
+                  >
+                    02.
+                  </span>
+                  <span
+                    className="font-semibold text-slate-700 dark:text-slate-300 leading-snug"
+                    style={{ fontSize: `${activeReadingPresetMeta.tocSubPx}px` }}
+                  >
+                    {en ? 'Subheading & Section Hierarchy' : 'Subbab & Hierarki Daftar Isi'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Simulated Article Paragraph */}
+            <div className="md:col-span-7 space-y-1.5">
+              <h4
+                className="font-display font-bold text-slate-900 dark:text-white tracking-tight leading-snug"
+                style={{
+                  fontSize: `${Math.round(activeReadingPresetMeta.bodyPx * 1.375 * 10) / 10}px`,
+                }}
+              >
+                {en ? 'Sample Article Section Heading' : 'Contoh Subjudul Halaman Artikel'}
+              </h4>
+              <p
+                className="text-slate-700 dark:text-slate-300"
+                style={{
+                  fontSize: `${activeReadingPresetMeta.bodyPx}px`,
+                  lineHeight: activeReadingPresetMeta.bodyLineHeight,
+                }}
+              >
+                {en
+                  ? 'This paragraph previews the exact initial size readers see when opening an article on your site. Both body copy and table of contents stay balanced across desktop and mobile.'
+                  : 'Paragraf ini menampilkan ukuran awal sebenarnya yang dilihat pembaca saat membuka artikel. Teks isi maupun daftar isi tetap seimbang di layar desktop dan ponsel.'}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </div>

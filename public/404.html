@@ -10,7 +10,7 @@
         var base = '/';
         // Deteksi project site GitHub Pages (/nama-repo/...)
         var segments = window.location.pathname.split('/').filter(Boolean);
-        var appRoutes = ['note', 'tags', 'guide', 'seo', 'about', 'privacy', 'terms', 'disclaimer', 'contact', 'admin'];
+        var appRoutes = ['note', 'tag', 'tags', 'guide', 'seo', 'about', 'privacy', 'terms', 'disclaimer', 'contact', 'admin'];
         if (window.location.hostname.endsWith('github.io') && segments.length > 0 && appRoutes.indexOf(segments[0]) === -1) {
           base = '/' + segments[0] + '/';
         }

@@ -2,7 +2,16 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, Search, SlidersHorizontal } fr
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isEnglishLang } from '../lib/i18n';
 import { extractNoteThumbnail } from '../lib/markdown';
-import { buildNoteHref, buildPageHref, isPlainSpaClick, resolveSitePathPrefix } from '../lib/seo';
+import {
+  buildNoteHref,
+  buildPageHref,
+  buildTagHref,
+  isPlainSpaClick,
+  resolveSitePathPrefix,
+  resolveTagHubDescription,
+} from '../lib/seo';
+import { useResolvedAutoHeroHeadline } from '../lib/heroAutoHeadline';
+import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { DevLogConfig, Note } from '../types/note';
 import { HeroSection } from './HeroSection';
 
@@ -11,7 +20,7 @@ function NoteCardThumbnail({ src, alt }: { src: string; alt: string }) {
   if (failed) return null;
 
   return (
-    <div className="w-24 h-24 sm:w-36 sm:h-28 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/60 shadow-2xs">
+    <div className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/60 shadow-2xs">
       <img
         src={src}
         alt={alt}
@@ -73,13 +82,23 @@ export function NoteListView({
   });
 
   const en = isEnglishLang(config.site.language);
+  const { activeHeadline: autoHeroHeadline } = useResolvedAutoHeroHeadline({
+    enabled: config.site.heroTitleMode === 'auto-article-quote',
+    interval: config.site.heroTitleRotationInterval || '1h',
+    notes,
+  });
   const pageSize = Math.max(2, config.site.notesPerPage || 5);
 
   const filteredNotes = useMemo(() => {
     const q = query.trim().toLowerCase();
     const tagQ = q.replace(/^#+/, '');
     const list = notes.filter((n) => {
-      if (selectedTag && !n.tags.includes(selectedTag)) return false;
+      if (
+        selectedTag &&
+        !n.tags.some((t) => t.toLowerCase() === selectedTag.toLowerCase())
+      ) {
+        return false;
+      }
       if (!q) return true;
       if (q.startsWith('#')) {
         return tagQ ? n.tags.some((t) => t.toLowerCase().includes(tagQ)) : true;
@@ -126,6 +145,18 @@ export function NoteListView({
   );
 
   const feedSectionRef = useRef<HTMLDivElement | null>(null);
+  const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const [hasUserScrolled, setHasUserScrolled] = useState(false);
+  const hasUserScrolledRef = useRef(false);
+  const [revealedSlugs, setRevealedSlugs] = useState<Set<string>>(() => new Set());
+  const revealedSlugsRef = useRef<Set<string>>(revealedSlugs);
+  revealedSlugsRef.current = revealedSlugs;
+  const [activeFlowSlug, setActiveFlowSlug] = useState<string | null>(null);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
   const handleScrollToFeed = () => {
     feedSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -145,14 +176,150 @@ export function NoteListView({
   const startIdx = (safePage - 1) * pageSize;
   const paginatedNotes = filteredNotes.slice(startIdx, startIdx + pageSize);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = () => setPrefersReducedMotion(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Tetap statis saat first load; baru aktif "hidup mengalir" setelah user scroll
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let rafId = 0;
+
+    const updateActiveFlowCard = () => {
+      if (prefersReducedMotion) {
+        setActiveFlowSlug(null);
+        return;
+      }
+      const focalY = window.innerHeight * 0.4;
+      let bestSlug: string | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+
+      cardRefs.current.forEach((el, slug) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.bottom < 40 || rect.top > window.innerHeight - 20) return;
+        const centerY = rect.top + rect.height / 2;
+        const dist = Math.abs(centerY - focalY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSlug = slug;
+        }
+      });
+
+      setActiveFlowSlug((prev) => (prev === bestSlug ? prev : bestSlug));
+    };
+
+    const activateFlowOnScroll = () => {
+      if (window.scrollY > 10) {
+        if (!hasUserScrolledRef.current) {
+          hasUserScrolledRef.current = true;
+          const visibleNow: string[] = [];
+          cardRefs.current.forEach((el, slug) => {
+            const rect = el.getBoundingClientRect();
+            if (rect.top < window.innerHeight - 12) {
+              visibleNow.push(slug);
+            }
+          });
+          if (visibleNow.length > 0) {
+            setRevealedSlugs((prev) => {
+              const next = new Set(prev);
+              for (const s of visibleNow) next.add(s);
+              return next;
+            });
+          }
+          setHasUserScrolled(true);
+        }
+
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(updateActiveFlowCard);
+      }
+    };
+
+    window.addEventListener('scroll', activateFlowOnScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', activateFlowOnScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [prefersReducedMotion]);
+
+  // Saat daftar hasil filter/halaman berubah setelah user scroll, pastikan kartu di viewport langsung tampil dan sisanya mengalir via IntersectionObserver
+  useEffect(() => {
+    if (!hasUserScrolled || prefersReducedMotion || typeof window === 'undefined') return;
+
+    const visibleNow: string[] = [];
+    cardRefs.current.forEach((el, slug) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight - 12 && !revealedSlugsRef.current.has(slug)) {
+        visibleNow.push(slug);
+      }
+    });
+    if (visibleNow.length > 0) {
+      setRevealedSlugs((prev) => {
+        const next = new Set(prev);
+        for (const s of visibleNow) next.add(s);
+        return next;
+      });
+    }
+
+    if (typeof IntersectionObserver === 'undefined') {
+      setRevealedSlugs(new Set(paginatedNotes.map((n) => n.slug)));
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const newlyVisible: string[] = [];
+        for (const entry of entries) {
+          if (entry.isIntersecting || entry.boundingClientRect.top < window.innerHeight - 12) {
+            const slug = (entry.target as HTMLElement).dataset.noteSlug;
+            if (slug) {
+              newlyVisible.push(slug);
+              observer.unobserve(entry.target);
+            }
+          }
+        }
+        if (newlyVisible.length > 0) {
+          setRevealedSlugs((prev) => {
+            let changed = false;
+            const next = new Set(prev);
+            for (const s of newlyVisible) {
+              if (!next.has(s)) {
+                next.add(s);
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+      },
+      {
+        threshold: 0.05,
+        rootMargin: '0px 0px -20px 0px',
+      }
+    );
+
+    cardRefs.current.forEach((el) => {
+      const slug = el.dataset.noteSlug;
+      if (slug && !revealedSlugsRef.current.has(slug) && !visibleNow.includes(slug)) {
+        observer.observe(el);
+      }
+    });
+
+    return () => observer.disconnect();
+  }, [hasUserScrolled, prefersReducedMotion, paginatedNotes]);
+
   const buildListPageHref = (page: number): string => {
-    const prefix = resolveSitePathPrefix(config.site.baseUrl);
+    const basePath = selectedTag.trim()
+      ? buildTagHref(selectedTag, config.site.baseUrl)
+      : `${resolveSitePathPrefix(config.site.baseUrl)}/`;
     const params = new URLSearchParams();
-    if (selectedTag) params.set('tag', selectedTag);
     if (query.trim()) params.set('q', query.trim());
     if (page > 1) params.set('page', String(page));
     const qs = params.toString();
-    return `${prefix}/${qs ? `?${qs}` : ''}`;
+    return `${basePath}${qs ? `?${qs}` : ''}`;
   };
 
   const goToPage = (page: number) => {
@@ -172,7 +339,8 @@ export function NoteListView({
         : 'Enkripsi Parsial AES-GCM · Auto-SEO JSON-LD'
     }`;
 
-  const isIntegratedSearchHero = config.site.heroStyle === 'gradient-backdrop-search';
+  const effectiveHeroStyle = useResolvedHeroStyle(config.site.heroStyle || 'default');
+  const isIntegratedSearchHero = effectiveHeroStyle === 'gradient-backdrop-search';
 
   const searchToolbarContent = (
     <div className="space-y-4">
@@ -247,11 +415,14 @@ export function NoteListView({
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
       <HeroSection
-        heroTitle={config.site.heroTitle}
+        heroTitle={autoHeroHeadline?.text || config.site.heroTitle}
+        heroTitleTargetSlug={autoHeroHeadline?.noteSlug}
+        heroTitleTargetNoteTitle={autoHeroHeadline?.noteTitle}
+        baseUrl={config.site.baseUrl}
         description={config.site.description}
         kickerText={resolvedKickerText}
         showKicker={config.site.showHeroKicker !== false}
-        heroStyle={config.site.heroStyle || 'default'}
+        heroStyle={effectiveHeroStyle}
         heroFont={config.site.heroFont || 'auto'}
         heroHighlight={config.site.heroHighlight}
         heroAccentOverride={config.site.heroAccentOverride}
@@ -287,7 +458,49 @@ export function NoteListView({
 
       {/* Notes Feed */}
       <div ref={feedSectionRef} className="scroll-mt-20" />
-      {loading ? (
+      {selectedTag && (
+        <section
+          aria-label={en ? `Topic #${selectedTag}` : `Topik #${selectedTag}`}
+          className="mb-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-900/50 p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white">
+              {en ? `Topic: #${selectedTag}` : `Topik: #${selectedTag}`}
+            </h2>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+              {filteredNotes.length} {en ? (filteredNotes.length === 1 ? 'note' : 'notes') : 'catatan'}
+            </span>
+          </div>
+          {(() => {
+            const hubDesc = resolveTagHubDescription(config.site.tagDescriptions, selectedTag);
+            if (!hubDesc) {
+              return (
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {filteredNotes.length > 0
+                    ? en
+                      ? `Curated collection of published articles tagged #${selectedTag} on ${config.site.title}.`
+                      : `Kumpulan catatan terpublikasi dengan topik #${selectedTag} di ${config.site.title}.`
+                    : en
+                    ? `There are currently no published notes under #${selectedTag}.`
+                    : `Saat ini belum ada catatan terpublikasi pada topik #${selectedTag}.`}
+                </p>
+              );
+            }
+            return (
+              <div className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                {hubDesc
+                  .split(/\n{2,}|\n/)
+                  .map((p) => p.trim())
+                  .filter(Boolean)
+                  .map((paragraph, pIdx) => (
+                    <p key={pIdx}>{paragraph}</p>
+                  ))}
+              </div>
+            );
+          })()}
+        </section>
+      )}
+      {loading && notes.length === 0 ? (
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
             <div
@@ -325,11 +538,51 @@ export function NoteListView({
       ) : (
         <>
           <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
-            {paginatedNotes.map((note) => {
+            {paginatedNotes.map((note, idx) => {
               const thumbnailUrl = extractNoteThumbnail(note);
               const noteHref = buildNoteHref(note.slug, config.site.baseUrl);
+              const flowEnabled = hasUserScrolled && !prefersReducedMotion;
+              const isRevealed = !flowEnabled || revealedSlugs.has(note.slug);
+              const isFlowActive = flowEnabled && activeFlowSlug === note.slug;
+
               return (
-                <article key={note.slug} className="py-7 first:pt-6 last:pb-6 group">
+                <article
+                  key={note.slug}
+                  data-note-slug={note.slug}
+                  ref={(el) => {
+                    if (el) {
+                      cardRefs.current.set(note.slug, el);
+                    } else {
+                      cardRefs.current.delete(note.slug);
+                    }
+                  }}
+                  style={
+                    flowEnabled && !isRevealed
+                      ? { transitionDelay: `${Math.min(idx % 4, 3) * 45}ms` }
+                      : undefined
+                  }
+                  className={`relative py-7 first:pt-6 last:pb-6 group ${
+                    flowEnabled
+                      ? 'transition-[opacity,transform,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] px-3 -mx-3 rounded-xl'
+                      : ''
+                  } ${
+                    isRevealed ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
+                  } ${
+                    isFlowActive
+                      ? 'bg-[var(--ml-accent-soft)]/45 dark:bg-[var(--ml-accent-soft)]/35'
+                      : ''
+                  }`}
+                >
+                  {flowEnabled && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-0 top-6 bottom-6 w-[3px] rounded-full bg-[var(--ml-accent)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isFlowActive
+                          ? 'opacity-100 scale-y-100'
+                          : 'opacity-0 scale-y-50 group-hover:opacity-70 group-hover:scale-y-90'
+                      }`}
+                    />
+                  )}
                   <a
                     href={noteHref}
                     onClick={(e) => {
@@ -338,16 +591,32 @@ export function NoteListView({
                         onOpenNote(note.slug);
                       }
                     }}
-                    className="w-full text-left block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] rounded-lg"
+                    className={`w-full text-left block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] rounded-lg ${
+                      flowEnabled
+                        ? 'transition-transform duration-300 ease-out group-hover:translate-x-1'
+                        : ''
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-4 sm:gap-6">
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-3">
-                          <h2 className="text-xl sm:text-2xl font-display font-bold tracking-tight text-slate-900 dark:text-slate-50 group-hover:text-[var(--ml-accent-text)] transition-colors">
+                          <h2
+                            className={`text-xl sm:text-2xl font-display font-bold tracking-tight transition-colors ${
+                              isFlowActive
+                                ? 'text-[var(--ml-accent-text)]'
+                                : 'text-slate-900 dark:text-slate-50 group-hover:text-[var(--ml-accent-text)]'
+                            }`}
+                          >
                             {note.title}
                           </h2>
                           {!thumbnailUrl && (
-                            <ArrowUpRight className="w-5 h-5 text-slate-400 group-hover:text-[var(--ml-accent-text)] shrink-0 mt-1 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                            <ArrowUpRight
+                              className={`w-5 h-5 shrink-0 mt-1 transition-transform duration-300 ${
+                                isFlowActive
+                                  ? 'text-[var(--ml-accent-text)] translate-x-0.5 -translate-y-0.5'
+                                  : 'text-slate-400 group-hover:text-[var(--ml-accent-text)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5'
+                              }`}
+                            />
                           )}
                         </div>
 

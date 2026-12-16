@@ -1,6 +1,6 @@
 import { Moon, Sun } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminDashboard } from './components/AdminDashboard';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminDashboard, type AdminTab } from './components/AdminDashboard';
 import { AdminLoginModal } from './components/AdminLoginModal';
 import { BannerRotatorDisplay } from './components/BannerRotatorDisplay';
 import { CookieConsentBanner } from './components/CookieConsentBanner';
@@ -9,6 +9,7 @@ import { LegalPagesView } from './components/LegalPagesView';
 import { Navbar, type ActiveRoute } from './components/Navbar';
 import { NoteDetailView } from './components/NoteDetailView';
 import { NoteListView } from './components/NoteListView';
+import type { Stage3PolishRequest } from './components/PromptBuilderPanel';
 import { SeoInspectorView } from './components/SeoInspectorView';
 import { ShareBar } from './components/ShareBar';
 import { TagArchiveView } from './components/TagArchiveView';
@@ -19,7 +20,9 @@ import {
   formatFooterCopyright,
   getRuntimeConfig,
   isDevPreviewEnvironment,
+  syncWorkspaceConfigJs,
 } from './lib/config';
+import { syncCustomSnippets } from './lib/customSnippets';
 import { isEnglishLang } from './lib/i18n';
 import { applyPaletteToDocument, applyThemeBackgroundMode } from './lib/palettes';
 import {
@@ -27,11 +30,17 @@ import {
   buildNotePublicUrl,
   buildPageHref,
   buildPagePublicUrl,
+  buildTagPublicUrl,
   isPlainSpaClick,
   type SeoViewType,
 } from './lib/seo';
-import { StorageAdapter } from './lib/storage/adapter';
-import type { AdminSession, DevLogConfig, Note } from './types/note';
+import {
+  readCachedPublicNotes,
+  readInitialPreloadedNotes,
+  StorageAdapter,
+} from './lib/storage/adapter';
+import { buildFrontpageSocialCopy } from './lib/socialSeoCopy';
+import type { AdminSession, DevLogConfig, Note, NoteStatus } from './types/note';
 
 const SESSION_KEY = 'devlog_admin_session_v1';
 const DEV_LOGGED_OUT_KEY = 'devlog_dev_logged_out_v1';
@@ -74,7 +83,12 @@ function resolveBasePathPrefix(baseUrl?: string): string {
   }
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')) {
     const firstSeg = window.location.pathname.split('/').filter(Boolean)[0];
-    if (firstSeg && firstSeg !== 'note' && !PATH_VIEW_ROUTES.has(firstSeg as ActiveRoute)) {
+    if (
+      firstSeg &&
+      firstSeg !== 'note' &&
+      firstSeg !== 'tag' &&
+      !PATH_VIEW_ROUTES.has(firstSeg as ActiveRoute)
+    ) {
       return `/${firstSeg}`;
     }
   }
@@ -85,9 +99,9 @@ function readInitialRoute(): { route: ActiveRoute; slug: string | null; tag: str
   if (typeof window === 'undefined') return { route: 'home', slug: null, tag: '' };
 
   const params = new URLSearchParams(window.location.search);
-  const tagParam = params.get('tag') || '';
+  const tagParam = (params.get('tag') || '').replace(/^#+/, '').trim();
 
-  // 1. Clean path URLs: /note/:slug atau /:route
+  // 1. Clean path URLs: /note/:slug, /tag/:tag atau /:route
   let pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const basePrefix = resolveBasePathPrefix();
   if (basePrefix && pathname.startsWith(basePrefix)) {
@@ -99,12 +113,21 @@ function readInitialRoute(): { route: ActiveRoute; slug: string | null; tag: str
     return { route: 'note', slug: decodeURIComponent(noteMatch[1]), tag: '' };
   }
 
+  const tagMatch = pathname.match(/^\/tag\/([^/?#]+)$/);
+  if (tagMatch?.[1]) {
+    return {
+      route: 'home',
+      slug: null,
+      tag: decodeURIComponent(tagMatch[1]).replace(/^#+/, '').trim(),
+    };
+  }
+
   const singleSeg = pathname.replace(/^\/+/, '');
   if (PATH_VIEW_ROUTES.has(singleSeg as ActiveRoute)) {
     return { route: singleSeg as ActiveRoute, slug: null, tag: '' };
   }
 
-  // 2. Fallback kompatibilitas untuk tautan query-string lama (?note=, ?view=, ?admin=1)
+  // 2. Fallback kompatibilitas untuk tautan query-string lama (?note=, ?view=, ?admin=1, ?tag=)
   const noteSlug = params.get('note');
   if (noteSlug) return { route: 'note', slug: noteSlug, tag: '' };
 
@@ -141,11 +164,70 @@ function restoreStoredSession(): AdminSession {
   return { authenticated: false, method: 'passphrase' };
 }
 
+function isPreloadStubContent(contentMd: string): boolean {
+  const trimmed = (contentMd || '').trim();
+  if (!trimmed) return true;
+  return /^!\[\]\([^)]+\)$/.test(trimmed);
+}
+
+function resolveInitialSyncNotes(config: DevLogConfig): {
+  notes: Note[];
+  stubSlugs: Set<string>;
+} {
+  const ssrNotes = readInitialPreloadedNotes();
+  const cachedNotes = readCachedPublicNotes(config);
+  const stubSlugs = new Set<string>();
+
+  if (ssrNotes.length > 0) {
+    const cachedBySlug = new Map(cachedNotes.map((n) => [n.slug, n]));
+    const merged = ssrNotes.map((ssrNote) => {
+      const cached = cachedBySlug.get(ssrNote.slug);
+      if (
+        cached &&
+        cached.updatedAt === ssrNote.updatedAt &&
+        !isPreloadStubContent(cached.contentMd)
+      ) {
+        return {
+          ...ssrNote,
+          contentMd: cached.contentMd,
+          hasLockedBlocks: cached.hasLockedBlocks,
+          lockedCount: cached.lockedCount,
+        };
+      }
+      if (isPreloadStubContent(ssrNote.contentMd)) {
+        stubSlugs.add(ssrNote.slug);
+      }
+      return ssrNote;
+    });
+    return { notes: merged, stubSlugs };
+  }
+
+  if (cachedNotes.length > 0) {
+    for (const item of cachedNotes) {
+      if (isPreloadStubContent(item.contentMd)) {
+        stubSlugs.add(item.slug);
+      }
+    }
+    return { notes: cachedNotes, stubSlugs };
+  }
+
+  return { notes: [], stubSlugs };
+}
+
 export default function App() {
   const [config, setConfig] = useState<DevLogConfig>(() => getRuntimeConfig());
   const [session, setSession] = useState<AdminSession>(() => restoreStoredSession());
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialHydrationRef = useRef<{ notes: Note[]; stubSlugs: Set<string> } | null>(null);
+  if (!initialHydrationRef.current) {
+    initialHydrationRef.current = resolveInitialSyncNotes(config);
+  }
+  const [notes, setNotes] = useState<Note[]>(() => initialHydrationRef.current!.notes);
+  const [loading, setLoading] = useState<boolean>(
+    () => initialHydrationRef.current!.notes.length === 0
+  );
+  const stubSlugsRef = useRef<Set<string>>(initialHydrationRef.current.stubSlugs);
+  const notesCountRef = useRef<number>(initialHydrationRef.current.notes.length);
+  const [loadingNoteSlug, setLoadingNoteSlug] = useState<string | null>(null);
 
   const initial = useMemo(() => readInitialRoute(), []);
   const [activeRoute, setActiveRoute] = useState<ActiveRoute>(initial.route);
@@ -153,7 +235,36 @@ export default function App() {
   const [selectedTag, setSelectedTag] = useState(initial.tag);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [pendingEditNote, setPendingEditNote] = useState<Note | null>(null);
+  const [polishRequest, setPolishRequest] = useState<Stage3PolishRequest | null>(null);
+  const polishNonceRef = useRef(0);
+  const [adminTab, setAdminTab] = useState<AdminTab>('notes');
+  const [composeRequestNonce, setComposeRequestNonce] = useState(0);
+  const [isSavingConfig, setIsSavingConfig] = useState(false);
+  const [configJustSaved, setConfigJustSaved] = useState(false);
+  const [editorState, setEditorState] = useState<{ saving: boolean; status: NoteStatus }>({
+    saving: false,
+    status: 'published',
+  });
+  const saveConfigHandlerRef = useRef<(() => Promise<void>) | null>(null);
+  const saveNoteHandlerRef = useRef<(() => void) | null>(null);
   const [jsonLd, setJsonLd] = useState<Record<string, unknown>>({});
+
+  const handleRegisterSaveConfig = useCallback((handler: (() => Promise<void>) | null) => {
+    saveConfigHandlerRef.current = handler;
+  }, []);
+
+  const handleRegisterSaveNote = useCallback((handler: (() => void) | null) => {
+    saveNoteHandlerRef.current = handler;
+  }, []);
+
+  const handleSavingConfigChange = useCallback((saving: boolean, justSaved: boolean) => {
+    setIsSavingConfig(saving);
+    setConfigJustSaved(justSaved);
+  }, []);
+
+  const handleEditorStateChange = useCallback((next: { saving: boolean; status: NoteStatus }) => {
+    setEditorState(next);
+  }, []);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof document === 'undefined') return false;
@@ -202,13 +313,22 @@ export default function App() {
     [config, session.githubToken, session.d1Token]
   );
 
-  const loadNotes = useCallback(async () => {
-    setLoading(true);
+  useEffect(() => {
+    notesCountRef.current = notes.length;
+  }, [notes.length]);
+
+  const loadNotes = useCallback(async (): Promise<Note[]> => {
+    if (notesCountRef.current === 0) {
+      setLoading(true);
+    }
     try {
       const list = await storage.listNotes(session.authenticated);
+      stubSlugsRef.current.clear();
       setNotes(list);
+      return list;
     } catch (err) {
       console.error('Gagal memuat catatan:', err);
+      return [];
     } finally {
       setLoading(false);
     }
@@ -218,14 +338,72 @@ export default function App() {
     loadNotes();
   }, [loadNotes]);
 
+  // Pastikan detail artikel tetap termuat penuh jika user membuka stub card sebelum background listNotes selesai
+  useEffect(() => {
+    if (activeRoute !== 'note' || !activeSlug) {
+      setLoadingNoteSlug(null);
+      return;
+    }
+    const existing = notes.find((n) => n.slug === activeSlug);
+    const needsFullFetch = !existing || stubSlugsRef.current.has(activeSlug);
+    if (!needsFullFetch) {
+      setLoadingNoteSlug(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingNoteSlug(activeSlug);
+    (async () => {
+      try {
+        const fullNote = await storage.getNoteBySlug(activeSlug, session.authenticated);
+        if (cancelled) return;
+        stubSlugsRef.current.delete(activeSlug);
+        if (fullNote) {
+          setNotes((prev) => {
+            const idx = prev.findIndex((n) => n.slug === fullNote.slug);
+            if (idx >= 0) {
+              const next = [...prev];
+              next[idx] = fullNote;
+              return next;
+            }
+            return [fullNote, ...prev];
+          });
+        }
+      } catch (err) {
+        console.warn('Gagal memuat detail catatan:', err);
+      } finally {
+        if (!cancelled) {
+          setLoadingNoteSlug((prev) => (prev === activeSlug ? null : prev));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoute, activeSlug, notes, storage, session.authenticated]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const remote = await storage.loadRemoteConfig();
-      if (cancelled || !remote) return;
+      if (cancelled) return;
+      if (!remote) {
+        // Jika database D1 belum memiliki baris site_config sama sekali dan admin D1 sudah login,
+        // migrasikan otomatis konfigurasi aktif (site + adsense) ke tabel site_config D1.
+        if (
+          config.storageMode === 'd1' &&
+          config.d1.workerUrl.trim() &&
+          session.authenticated &&
+          session.d1Token
+        ) {
+          await storage.saveRemoteConfig(config);
+        }
+        return;
+      }
+      const forceApply = !session.authenticated || !session.d1Token;
       const { config: nextConfig, applied } = applyRemoteConfigCache(
         remote.config,
-        remote.updatedAt
+        remote.updatedAt,
+        { forceApply }
       );
       if (applied) {
         setConfig(nextConfig);
@@ -237,7 +415,36 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [config.storageMode, config.d1.workerUrl, config.github.owner, config.github.repo]);
+  }, [
+    config.storageMode,
+    config.d1.workerUrl,
+    config.github.owner,
+    config.github.repo,
+    session.authenticated,
+    session.d1Token,
+  ]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || typeof window === 'undefined') return;
+    if (!window.localStorage.getItem('devlog_runtime_config_override')) return;
+    void syncWorkspaceConfigJs(config);
+  }, [config]);
+
+  // Normalisasi URL lama /?tag=topik -> /tag/topik secara diam-diam tanpa reload
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const legacyTag = (params.get('tag') || '').replace(/^#+/, '').trim();
+    if (!legacyTag || activeRoute !== 'home') return;
+    const basePrefix = resolveBasePathPrefix(config.site.baseUrl);
+    params.delete('tag');
+    const qs = params.toString();
+    window.history.replaceState(
+      {},
+      '',
+      `${basePrefix}/tag/${encodeURIComponent(legacyTag)}${qs ? `?${qs}` : ''}`
+    );
+  }, [activeRoute, config.site.baseUrl]);
 
   // Sinkronisasi history browser (Tombol Back / Forward)
   useEffect(() => {
@@ -261,6 +468,12 @@ export default function App() {
     return notes.find((n) => n.slug === activeSlug) || null;
   }, [activeRoute, activeSlug, notes]);
 
+  const isCurrentNoteStubLoading = Boolean(
+    activeRoute === 'note' &&
+      activeSlug &&
+      (loadingNoteSlug === activeSlug || stubSlugsRef.current.has(activeSlug))
+  );
+
   const en = isEnglishLang(config.site.language);
 
   const pageShareMeta = useMemo(() => {
@@ -268,53 +481,75 @@ export default function App() {
       config.site.baseUrl || (typeof window !== 'undefined' ? window.location.origin : '')
     ).replace(/\/+$/, '');
     const titlePrefix = config.site.title || 'Mind Log';
+    const frontpageCopy = buildFrontpageSocialCopy(config.site, publishedNotes);
     switch (activeRoute) {
       case 'tags':
         return {
           title: `${en ? 'Tag Archive' : 'Arsip Tag'} — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'tags'),
+          hookText:
+            frontpageCopy.topTags.length > 0
+              ? en
+                ? `Explore ${publishedNotes.length} notes across topics: ${frontpageCopy.topTags.join(', ')}.`
+                : `Jelajahi ${publishedNotes.length} catatan di berbagai topik: ${frontpageCopy.topTags.join(', ')}.`
+              : frontpageCopy.socialHook,
           narrow: false,
         };
       case 'about':
         return {
           title: `${en ? 'About Us' : 'Tentang Kami'} — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'about'),
+          hookText: (config.adsense.aboutBio || config.site.description).slice(0, 158),
           narrow: true,
         };
       case 'privacy':
         return {
           title: `${en ? 'Privacy Policy' : 'Kebijakan Privasi'} — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'privacy'),
+          hookText: en
+            ? `Privacy policy and data transparency on ${titlePrefix}.`
+            : `Kebijakan privasi dan transparansi pengelolaan data di ${titlePrefix}.`,
           narrow: true,
         };
       case 'terms':
         return {
           title: `${en ? 'Terms & Conditions' : 'Syarat & Ketentuan'} — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'terms'),
+          hookText: en
+            ? `Terms of service and content usage on ${titlePrefix}.`
+            : `Syarat dan ketentuan penggunaan konten di ${titlePrefix}.`,
           narrow: true,
         };
       case 'disclaimer':
         return {
           title: `Disclaimer — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'disclaimer'),
+          hookText: en
+            ? `Editorial and technical disclaimer for ${titlePrefix}.`
+            : `Penyangkalan informasi teknis dan editorial di ${titlePrefix}.`,
           narrow: true,
         };
       case 'contact':
         return {
           title: `${en ? 'Contact' : 'Kontak'} — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'contact'),
+          hookText: (config.adsense.contactNote || frontpageCopy.socialHook).slice(0, 158),
           narrow: true,
         };
       case 'guide':
         return {
           title: `${en ? 'Deployment Guide' : 'Panduan Deploy'} — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'guide'),
+          hookText: en
+            ? `Step-by-step guide to deploy ${titlePrefix} on GitHub Pages or Cloudflare D1.`
+            : `Panduan deploy ${titlePrefix} di GitHub Pages maupun Cloudflare D1.`,
           narrow: true,
         };
       case 'seo':
         return {
           title: `Sitemap & JSON-LD — ${titlePrefix}`,
           url: buildPagePublicUrl(base, 'seo'),
+          hookText: frontpageCopy.socialHook,
           narrow: false,
         };
       case 'note':
@@ -325,16 +560,35 @@ export default function App() {
             : typeof window !== 'undefined'
             ? window.location.href
             : `${base}/`,
+          hookText: undefined,
           narrow: true,
         };
-      default:
+      default: {
+        if (selectedTag.trim()) {
+          const cleanTag = selectedTag.trim();
+          const tagMatches = publishedNotes.filter((n) =>
+            (n.tags || []).some((t) => t.toLowerCase() === cleanTag.toLowerCase())
+          );
+          return {
+            title: `${en ? 'Topic' : 'Topik'} #${cleanTag} (${tagMatches.length}) — ${titlePrefix}`,
+            url: buildTagPublicUrl(base, cleanTag),
+            hookText: en
+              ? `Curated notes tagged #${cleanTag} on ${titlePrefix} (${tagMatches.length} ${
+                  tagMatches.length === 1 ? 'note' : 'notes'
+                }).`
+              : `Kumpulan catatan bertopik #${cleanTag} di ${titlePrefix} (${tagMatches.length} catatan).`,
+            narrow: false,
+          };
+        }
         return {
-          title: `${titlePrefix} — ${config.site.description}`,
+          title: frontpageCopy.ogTitle || config.site.frontpageOgTitle || titlePrefix,
           url: buildPagePublicUrl(base, 'home'),
+          hookText: frontpageCopy.socialHook || config.site.frontpageSocialHook,
           narrow: false,
         };
+      }
     }
-  }, [activeRoute, config.site.baseUrl, config.site.description, config.site.title, currentNote, en]);
+  }, [activeRoute, config.adsense.aboutBio, config.adsense.contactNote, config.site, currentNote, en, publishedNotes, selectedTag]);
 
   // Auto-SEO, JSON-LD & Google AdSense Head Injection
   useEffect(() => {
@@ -344,13 +598,15 @@ export default function App() {
       note: currentNote,
       view: seoView,
       notes: publishedNotes,
+      selectedTag: activeRoute === 'home' ? selectedTag : undefined,
     });
     setJsonLd(ld);
 
     const isPublicIndexablePage =
       activeRoute !== 'admin' && !(activeRoute === 'note' && currentNote?.status === 'draft');
     syncAdSenseHeadTags(config, isPublicIndexablePage);
-  }, [config, activeRoute, currentNote, publishedNotes]);
+    syncCustomSnippets(config, activeRoute === 'admin');
+  }, [config, activeRoute, currentNote, publishedNotes, selectedTag]);
 
   // Rekam view saat membuka catatan
   useEffect(() => {
@@ -367,23 +623,25 @@ export default function App() {
     let targetPath = `${basePrefix}/`;
     if (route === 'note' && slug) {
       targetPath = `${basePrefix}/note/${encodeURIComponent(slug.trim())}`;
-    } else if (route !== 'home') {
+    } else if (route === 'home') {
+      const nextTag = (tagFilter ?? '').trim().replace(/^#+/, '');
+      setSelectedTag(nextTag);
+      if (nextTag) {
+        targetPath = `${basePrefix}/tag/${encodeURIComponent(nextTag)}`;
+      }
+    } else if (route !== 'note') {
       targetPath = `${basePrefix}/${route}`;
     }
 
     const nextUrl = new URL(targetPath, window.location.origin);
-    if (route === 'home') {
-      const nextTag = tagFilter ?? '';
-      setSelectedTag(nextTag);
-      if (nextTag) {
-        nextUrl.searchParams.set('tag', nextTag);
-      }
-    }
     window.history.pushState({}, '', `${nextUrl.pathname}${nextUrl.search}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenAdmin = () => {
+    setPendingEditNote(null);
+    setPolishRequest(null);
+    setAdminTab('notes');
     if (session.authenticated) {
       navigateUrl('admin');
       return;
@@ -416,6 +674,8 @@ export default function App() {
   const handleLogout = () => {
     setSession({ authenticated: false, method: 'passphrase' });
     setPendingEditNote(null);
+    setPolishRequest(null);
+    setAdminTab('notes');
     window.sessionStorage.setItem(DEV_LOGGED_OUT_KEY, '1');
     window.sessionStorage.removeItem(SESSION_KEY);
     window.localStorage.removeItem(SESSION_KEY);
@@ -444,11 +704,64 @@ export default function App() {
         logoWordmarkMode={config.site.logoWordmarkMode}
         activeRoute={activeRoute}
         isAuthenticated={session.authenticated}
+        adminTab={adminTab}
+        isSavingConfig={isSavingConfig}
+        configJustSaved={configJustSaved}
+        isSavingNote={editorState.saving}
+        editorNoteStatus={editorState.status}
         fontScale={fontScale}
         onIncreaseFontScale={handleIncreaseFontScale}
         onDecreaseFontScale={handleDecreaseFontScale}
         onNavigate={(r) => navigateUrl(r)}
         onOpenAdmin={handleOpenAdmin}
+        onHeaderSaveConfig={() => {
+          void saveConfigHandlerRef.current?.();
+        }}
+        onHeaderSaveNote={() => {
+          saveNoteHandlerRef.current?.();
+        }}
+        onHeaderQuickCompose={() => {
+          setPolishRequest(null);
+          setPendingEditNote(null);
+          setComposeRequestNonce((n) => n + 1);
+          setAdminTab('editor');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onHeaderQuickConfig={() => {
+          setPolishRequest(null);
+          setAdminTab('settings');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        hasCurrentNote={
+          activeRoute === 'note' && Boolean(currentNote && !isCurrentNoteStubLoading)
+        }
+        onEditCurrentNote={
+          activeRoute === 'note' && currentNote && !isCurrentNoteStubLoading
+            ? () => {
+                setPolishRequest(null);
+                setPendingEditNote(currentNote);
+                setAdminTab('editor');
+                navigateUrl('admin');
+              }
+            : undefined
+        }
+        onPolishCurrentNote={
+          activeRoute === 'note' && currentNote && !isCurrentNoteStubLoading
+            ? () => {
+                setPendingEditNote(null);
+                polishNonceRef.current += 1;
+                setPolishRequest({
+                  nonce: polishNonceRef.current,
+                  title: currentNote.title,
+                  contentMd: currentNote.contentMd,
+                  slug: currentNote.slug,
+                });
+                setAdminTab('notes');
+                navigateUrl('admin');
+              }
+            : undefined
+        }
+        onLogout={handleLogout}
       />
 
       <div className="flex-1">
@@ -470,6 +783,8 @@ export default function App() {
             notes={publishedNotes}
             language={config.site.language}
             baseUrl={config.site.baseUrl}
+            tagDescriptions={config.site.tagDescriptions}
+            tagArchiveForceShow={config.site.tagArchiveForceShow}
             onOpenNote={(slug) => navigateUrl('note', slug)}
             onFilterByTag={(tag) => navigateUrl('home', null, tag)}
           />
@@ -497,24 +812,21 @@ export default function App() {
         )}
 
         {activeRoute === 'note' && (
-          currentNote ? (
+          currentNote && !isCurrentNoteStubLoading ? (
             <NoteDetailView
               config={config}
               note={currentNote}
               allPublishedNotes={publishedNotes}
               isAuthenticated={session.authenticated}
+              isDark={isDark}
               onBack={() => navigateUrl('home')}
               onOpenNote={(slug) => navigateUrl('note', slug)}
               onSelectTag={(tag) => navigateUrl('home', null, tag)}
-              onEditNote={(noteToEdit) => {
-                setPendingEditNote(noteToEdit);
-                navigateUrl('admin');
-              }}
             />
           ) : (
             <main className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center">
               <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-white">
-                {loading
+                {loading || isCurrentNoteStubLoading
                   ? en
                     ? 'Loading note...'
                     : 'Memuat catatan...'
@@ -522,7 +834,7 @@ export default function App() {
                   ? 'Note not found'
                   : 'Catatan tidak ditemukan'}
               </h1>
-              {!loading && (
+              {!loading && !isCurrentNoteStubLoading && (
                 <>
                   <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
                     {en
@@ -555,12 +867,19 @@ export default function App() {
             storage={storage}
             isDark={isDark}
             initialEditNote={pendingEditNote}
+            polishRequest={polishRequest}
+            activeTab={adminTab}
+            onTabChange={setAdminTab}
+            composeRequestNonce={composeRequestNonce}
+            onRegisterSaveConfig={handleRegisterSaveConfig}
+            onRegisterSaveNote={handleRegisterSaveNote}
+            onSavingConfigChange={handleSavingConfigChange}
+            onEditorStateChange={handleEditorStateChange}
             onNotesChanged={loadNotes}
             onConfigChanged={(next) => setConfig(next)}
             onThemeModeChanged={(mode) => setIsDark(mode === 'dark')}
             onOpenNotePublic={(slug) => navigateUrl('note', slug)}
             onOpenLegalPage={(page) => navigateUrl(page)}
-            onLogout={handleLogout}
           />
         )}
 
@@ -593,6 +912,7 @@ export default function App() {
             <ShareBar
               title={pageShareMeta.title}
               url={pageShareMeta.url}
+              hookText={pageShareMeta.hookText}
               language={config.site.language}
             />
           </div>

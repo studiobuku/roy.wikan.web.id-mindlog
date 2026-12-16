@@ -205,8 +205,8 @@ Cocok jika Anda menyimpan kode di GitHub, namun menginginkan **performa CDN Clou
 
 Pilih opsi ini jika Anda tidak ingin riwayat *commit* GitHub penuh oleh artikel/gambar, serta ingin mendapatkan **statistik crawler bot & pengunjung** dan `/sitemap.xml` dinamis:
 
-1. **Buat Database D1:** Di Cloudflare Dashboard, buka **Storage & Databases** → **D1 SQL Database** → **Create** (beri nama `mindlog-db`). Masuk ke tab **Console**, tempel isi file `schema.sql` dari repo, lalu klik **Execute** (pastikan muncul tabel `notes`, `images`, `page_views`, dan `auth_rate_limits`).
-2. **Deploy Worker:** Buka **Workers & Pages** → **Create Worker** (beri nama `mindlog-api`) → **Deploy** → **Edit code**. Tempel seluruh isi file `worker.js` dari repo, lalu klik **Deploy**.
+1. **Buat Database D1:** Di Cloudflare Dashboard, buka **Storage & Databases** → **D1 SQL Database** → **Create** (beri nama `mindlog-db`). Masuk ke tab **Console**, tempel isi file `schema.sql` dari repo, lalu klik **Execute** (pastikan muncul **5 tabel**: `notes`, `images`, `page_views`, `auth_rate_limits`, dan `site_config`).
+2. **Deploy Worker:** Buka **Workers & Pages** → **Create Worker** (beri nama `mindlog-api`) → **Deploy** → **Edit code**. Tempel seluruh isi file `worker.js` dari repo, lalu klik **Deploy**. *(Jika memperbarui dari versi lama, pastikan deploy ulang `worker.js` terbaru agar endpoint `/api/config` menyimpan seluruh pengaturan tampilan & banner rotator ke tabel `site_config`).*
 3. **Atur Binding & Secret Worker:**
 * Masuk ke **Settings** Worker → **Bindings** → **Add** → **D1 database**: isi Variable name `DB` dan pilih `mindlog-db`.
 * Masuk ke **Variables and Secrets** → **Add**:
@@ -216,14 +216,19 @@ Pilih opsi ini jika Anda tidak ingin riwayat *commit* GitHub penuh oleh artikel/
 
 
 
-4. **Update `public/config.js` di GitHub:**
+4. **Hubungkan Frontend ke Worker D1 (Cukup 1x, Tidak Perlu Edit Ulang `public/config.js` Setelahnya):**
+Pilih salah satu cara berikut:
+* **Cara Paling Praktis (Tanpa Edit File Repo):** Di proyek Cloudflare Pages → **Settings** → **Environment variables**, tambahkan `VITE_STORAGE_MODE` = `d1` dan `VITE_D1_WORKER_URL` = `https://mindlog-api.namaanda.workers.dev`, lalu *Retry deployment*.
+* **Atau via Bootstrap Minimal `public/config.js` di GitHub:**
 ```javascript
-storageMode: "d1",
-d1: {
-  workerUrl: "[https://mindlog-api.namaanda.workers.dev](https://mindlog-api.namaanda.workers.dev)",
-},
-
+window.DEVLOG_CONFIG = {
+  storageMode: "d1",
+  d1: {
+    workerUrl: "https://mindlog-api.namaanda.workers.dev",
+  },
+};
 ```
+*(Seluruh judul, palet warna, logo, hero, banner rotator, hingga pengaturan AdSense otomatis tersimpan di tabel `site_config` D1 saat Anda menekan Simpan di Editor Room—tidak perlu commit `public/config.js` lagi ke GitHub).*
 
 
 
@@ -250,41 +255,14 @@ Ikuti langkah pembuatan D1 dan Worker pada **Opsi 2B** di atas:
 ### Langkah 3.2: Konfigurasi & Build di Komputer Lokal
 
 1. Unduh arsip kode sumber **Mind Log** (ZIP) dan ekstrak di komputer Anda (pastikan **Node.js** sudah terpasang).
-2. Buka file `public/config.js` dengan teks editor, lalu ubah ke mode D1 (bagian `github` boleh dibiarkan kosong):
+2. Buka file `public/config.js` dengan teks editor, lalu isi **bootstrap minimal** Mode D1 seperti di bawah ini *(pengaturan situs, tema, logo, hero, banner, hingga AdSense nantinya dikelola langsung dari Editor Room dan tersimpan otomatis di D1 `site_config` tanpa perlu rebuild ulang folder `dist`)*:
 ```javascript
 window.DEVLOG_CONFIG = {
   storageMode: "d1",
-  site: {
-    title: "Mind Log",
-    description: "Catatan teknis dan dokumentasi pribadi.",
-    author: "Nama Anda",
-    baseUrl: "",
-    language: "id-ID",
-    palette: "professional",
-    paletteMode: "light",
-    logoStyle: "auto",
-    logoSlogan: "",
-    showHeroKicker: true,
-    heroKicker: "",
-    notesPerPage: 5,
-    footerCopyright: "Pak Proyek",
-    footerWhatsapp: "+628986886061",
-  },
-  github: {
-    owner: "",
-    repo: "",
-    branch: "main",
-    notesPath: "content/notes",
-    imagesPath: "content/images",
-  },
   d1: {
-    workerUrl: "[https://mindlog-api.namaanda.workers.dev](https://mindlog-api.namaanda.workers.dev)",
-  },
-  admin: {
-    passwordHash: "",
+    workerUrl: "https://mindlog-api.namaanda.workers.dev",
   },
 };
-
 ```
 
 
@@ -313,9 +291,9 @@ npm run build
 2. **Bahasa Website:** Pilih **Bahasa Indonesia (Default)** (`id-ID`) atau **English (Global)** (`en-US`). Otomatis mengatur `<html lang>`, `hreflang`, `og:locale`, JSON-LD (`inLanguage`), antarmuka pembaca, banner cookie, serta 5 halaman legal AdSense.
 3. **Palet Warna Adaptif:** Tersedia 13 tema (6 karakter umum: *Profesional, Geeky, Macho, Editorial Plum, Modern, Youthful* serta 7 edisi sampul album *Iron Maiden*). Di setiap kartu palet tersedia tombol **BG Putih** dan **BG Gelap**.
 4. **Hero, Logo & Footer:** Atur **Judul Situs** (`site.title`), **Deskripsi Situs** (`site.description`), **Baris Info Hero** (`showHeroKicker` & `heroKicker`), **Gaya Logo CSS** (`logoStyle`), **Slogan Logo**, **Catatan per Halaman** (`3`, `5`, `8`, `10`, atau `15`), **Footer Copyright**, dan **Nomor WhatsApp** (`footerWhatsapp`).
-5. **Simpan Permanen:** Klik **Simpan Pengaturan**, lalu salin cuplikan `public/config.js` di bagian bawah halaman:
-* **Jalur 1 & 2:** Tempelkan ke `public/config.js` di repositori GitHub Anda.
-* **Jalur 3:** Tempelkan ke `public/config.js` lokal, jalankan `npm run build`, lalu unggah ulang folder `dist` ke Cloudflare Pages.
+5. **Simpan Permanen:**
+* **Mode D1 (Jalur 2B & Jalur 3):** Klik **Simpan Pengaturan** (atau **Simpan Semua Config ke D1 Sekarang**). Seluruh konfigurasi situs, logo, hero, banner rotator, hingga footer otomatis tersinkron ke tabel `site_config` di D1 dan langsung aktif untuk semua pengunjung **tanpa perlu edit `public/config.js`, commit ke GitHub, atau rebuild ulang folder `dist`**.
+* **Mode GitHub (Jalur 1 & Jalur 2A):** Klik **Simpan Pengaturan**, lalu salin cuplikan `public/config.js` di Bagian 8 bagian bawah halaman dan tempelkan ke `public/config.js` di repositori GitHub Anda.
 
 
 
@@ -330,7 +308,7 @@ npm run build
 ## Persiapan & Pengajuan Google AdSense
 
 1. **Gunakan Domain Kustom:** Pastikan situs sudah menggunakan domain TLD sendiri (`.com`, `.id`, `.dev`, dll.).
-2. **Lengkapi Identitas Legal:** Buka **Editor Room** → tab **AdSense & Legal**. Ganti **Email Kontak Resmi** dengan email aktif Anda (dan sesuaikan nomor WhatsApp bila perlu), lalu klik **Simpan Pengaturan AdSense** serta perbarui `public/config.js`.
+2. **Lengkapi Identitas Legal:** Buka **Editor Room** → tab **AdSense & Legal**. Ganti **Email Kontak Resmi** dengan email aktif Anda (dan sesuaikan nomor WhatsApp bila perlu), lalu klik **Simpan Pengaturan AdSense**. Pada **Mode D1**, perubahan langsung tersimpan di tabel `site_config` D1; pada **Mode GitHub**, salin cuplikan `public/config.js` ke repositori Anda.
 3. **Terbitkan Artikel Memadai:** Pastikan minimal terdapat **12–15 catatan berstatus Published** dengan konten publik orisinal (lebih dari 300 kata di luar blok gembok). Pantau indikator kesiapan di bagian atas tab **AdSense & Legal**.
 4. **Pasang Publisher ID (`ca-pub-...`) & `ads.txt`:** Masukkan ID penayang Anda di tab **AdSense & Legal**, centang injeksi skrip verifikasi, lalu unduh atau *commit* file `ads.txt` agar dapat diakses di `https://domainanda.com/ads.txt`. *(Pada mode D1, Anda juga bisa mengisi variabel `ADSENSE_PUBLISHER_ID` di Cloudflare Worker).*
 5. **Kirim Sitemap:** Daftarkan `https://domainanda.com/sitemap.xml` ke Google Search Console sebelum mengajukan review di [Google AdSense](https://adsense.google.com).

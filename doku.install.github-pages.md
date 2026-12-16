@@ -43,6 +43,8 @@ Token ini digunakan agar Anda bisa login ke **Editor Room** di website dan menul
 
 ## Langkah 3: Mengonfigurasi `public/config.js`
 
+> **Penting bagi Pengguna yang Mem-Fork:** File `public/config.js` tidak otomatis mengubah `storageMode`, `github.owner`, `github.repo`, maupun data identitas yang sudah terisi milik pemilik repositori asal. Jika repo asal sebelumnya memakai Mode B (`storageMode: "d1"`) dan data pribadi pemilik asal, Anda **wajib** menggantinya seperti contoh di bawah sebelum deploy agar website tidak mengarah ke Worker/identitas pemilik asal.
+
 1. Buka repositori hasil fork Anda di GitHub.
 2. Buka file `public/config.js`, lalu klik ikon pensil (**Edit this file**).
 3. Sesuaikan konfigurasi berikut (pastikan `storageMode` bernilai `"github"`, `github.owner` dan `github.repo` sesuai akun Anda, serta `d1.workerUrl` dikosongkan):
@@ -144,11 +146,11 @@ Jika Anda memiliki domain sendiri dan ingin memasangnya langsung di **GitHub Pag
 ## Apa yang Terjadi & Terdampak pada Model GitHub Pages?
 
 ### 1. Saat Config Diubah
-- **Jika diubah lewat Editor Room (`Tampilan & Config` / `AdSense & Legal`):**
-  - Perubahan hanya ditulis ke `localStorage` browser Anda (`devlog_runtime_config_override`) sehingga langsung terlihat *live* di perangkat Anda saja. Pengunjung lain **belum** terpengaruh.
-- **Jika file `public/config.js` di-commit ke branch `main`:**
-  - Memicu workflow **GitHub Actions** (`.github/workflows/deploy.yml`) untuk menjalankan `npm ci` → `node scripts/generate-seo.mjs` → `npm run build` → deploy ulang `dist/` ke GitHub Pages (±1–2 menit).
-  - Setelah workflow selesai, seluruh pengunjung langsung menerima konfigurasi baru (tema palet, bahasa, logo, paginasi, halaman legal).
+- **Jika diubah lewat Editor Room (`Tampilan & Config` / `AdSense & Legal`) tanpa commit GitHub:**
+  - Perubahan langsung ditulis ke `localStorage` browser Anda (`devlog_runtime_config_override`) sehingga langsung terlihat *live* di perangkat Anda saja. Pada mode pengembangan lokal (`npm run dev`), isi kotak **7. Salin ke `public/config.js`** juga otomatis ditulis ke disk server dev *(catatan: panel `<> Code` di IDE cloud bisa tetap menampilkan snapshot lama sampai disinkronkan oleh IDE/agen)*.
+- **Jika klik `Save Config` saat login dengan GitHub PAT, atau commit `public/config.js` ke branch `main`:**
+  - Aplikasi otomatis meng-*commit* file `public/config.js` terbaru ke repositori GitHub Anda, yang kemudian memicu workflow **GitHub Actions** (`.github/workflows/deploy.yml`) untuk menjalankan `npm ci` → `node scripts/generate-seo.mjs` → `npm run build` → deploy ulang `dist/` ke GitHub Pages (±1–2 menit).
+  - Setelah workflow selesai, seluruh pengunjung langsung menerima konfigurasi baru (tema palet, bahasa, logo, paginasi, halaman legal). *(Anda juga bisa memakai tombol **Unduh `config.js`** atau **Salin `config.js`** di kotak 7 untuk commit manual).*
 
 ### 2. Saat Sebuah Artikel Diterbitkan (`Simpan & Terbitkan`)
 - **Proses di browser:** Membuat slug (jika kosong), mengambil ringkasan publik di luar blok `:::locked:::` (jika kosong), menghitung estimasi waktu baca, dan menjaga blok gembok tetap dalam bentuk ciphertext `ENC_V1:...`.
@@ -173,4 +175,4 @@ Jika Anda memiliki domain sendiri dan ingin memasangnya langsung di **GitHub Pag
 | **Halaman `404` saat refresh URL catatan** | GitHub Pages hanya melayani berkas statis secara bawaan. | Pastikan file `public/404.html` ada dan ikut ter-build ke `dist/404.html` oleh `.github/workflows/deploy.yml`, serta jangan hapus skrip redirect `?p=` di `index.html`. |
 | **"GitHub Personal Access Token tidak valid"** | Token salah ketik, kedaluwarsa, atau izin `Contents: Read and write` belum aktif. | Buat ulang Fine-Grained PAT di Developer Settings, pilih repo yang benar, dan pastikan **Repository permissions → Contents = Read and write**. |
 | **Website tampil kosong / aset gagal dimuat di `username.github.io/nama-repo/`** | `base` di `vite.config.ts` berubah dari `'./'`. | Pastikan `vite.config.ts` tetap memakai `base: './'`. |
-| **Perubahan config di Editor Room hilang saat dibuka di perangkat lain** | Tombol **Simpan Pengaturan** di Editor Room hanya menyimpan preview di `localStorage` browser Anda. | Salin isi kotak kode `public/config.js` dari bagian bawah tab **Tampilan & Config**, lalu *commit* ke file `public/config.js` di repositori GitHub Anda. |
+| **Perubahan config di Editor Room hilang saat dibuka di perangkat lain** | Login belum memakai GitHub PAT atau `public/config.js` di repositori belum di-commit. | Login dengan GitHub PAT lalu klik **Save Config**, atau gunakan tombol **Unduh `config.js`** / **Salin `config.js`** dari bagian **7. Salin ke `public/config.js`** lalu *commit* ke repositori GitHub Anda. |

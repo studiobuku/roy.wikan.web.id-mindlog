@@ -60,11 +60,12 @@ Database D1 berfungsi menyimpan catatan publik, *draft*, blok gembok terenkripsi
 3. Setelah database dibuat, buka database `mindlog-db` → klik tab **Console**.
 4. Buka file `schema.sql` di repositori GitHub Anda, salin seluruh isi SQL-nya, lalu tempel ke kotak **Console** di Cloudflare D1.
 5. Klik **Execute**.
-6. Pastikan tidak ada error dan keempat tabel berikut terbentuk (cek di tab **Tables**):
+6. Pastikan tidak ada error dan kelima tabel berikut terbentuk (cek di tab **Tables**):
    - `notes`
    - `images`
    - `page_views`
    - `auth_rate_limits`
+   - `site_config` *(menyimpan seluruh pengaturan tema, logo, hero, banner rotator & AdSense secara live tanpa perlu commit ulang `public/config.js`)*
 
 ---
 
@@ -78,6 +79,8 @@ Worker bertindak sebagai API aman di depan database D1.
 4. Hapus seluruh kode bawaan yang ada di editor, lalu buka file `worker.js` dari repositori GitHub Anda, salin seluruh isinya, dan tempelkan ke editor Worker tersebut.
 5. Klik **Deploy** di pojok kanan atas untuk menyimpan kode Worker.
 6. Catat alamat URL Worker Anda (contoh: `https://mindlog-api.NAMA_AKUN.workers.dev`).
+
+> **Bagi Pengguna Upgrade dari Versi Lama:** Jika sebelumnya Anda sudah men-deploy `worker.js`, pastikan untuk menyalin ulang isi `worker.js` versi terbaru ke Cloudflare Worker agar seluruh pengaturan Logo (`logoFont`, `logoSloganLayout`, `logoSloganFont`, `logoWordmarkMode`) dan 10 slot `bannerRotator` ikut tersimpan di tabel `site_config` D1.
 
 ### Langkah 4B: Menghubungkan Binding D1 & Environment Variables ke Worker
 
@@ -107,66 +110,29 @@ Masih di halaman Worker `mindlog-api`:
 
 ---
 
-## Langkah 5: Mengonfigurasi `public/config.js` di Repositori GitHub
+## Langkah 5: Bootstrap Koneksi D1 (`public/config.js` Minimal atau Env Var Pages)
 
-1. Buka repositori hasil fork Anda di GitHub.
-2. Buka file `public/config.js` → klik ikon pensil (**Edit this file**).
-3. Atur `storageMode` ke `"d1"`, masukkan URL Worker Anda pada `d1.workerUrl` (**tanpa garis miring `/` di akhir**), serta isi informasi situs Anda:
+> **Tidak perlu update `public/config.js` di GitHub lagi setelah instalasi!** Pada Mode D1, seluruh pengaturan tampilan (`site.*`: judul, palet, logo, tema Hero, 10 slot Banner Rotator, footer) dan `adsense.*` disimpan langsung di tabel **`site_config`** database Cloudflare D1 lewat Editor Room. File `public/config.js` (atau Environment Variables di Cloudflare Pages) **hanya** perlu mengetahui 2 nilai bootstrap awal: `storageMode: "d1"` dan `d1.workerUrl`.
+
+Pilih salah satu cara berikut:
+- **Opsi 1 (Paling Praktis — Env Var Cloudflare Pages):** Pada Langkah 6 nanti, tambahkan Environment Variables `VITE_STORAGE_MODE=d1` dan `VITE_D1_WORKER_URL=https://mindlog-api.NAMA_AKUN.workers.dev` di Cloudflare Pages (tidak perlu menyentuh `public/config.js` sama sekali).
+- **Opsi 2 (Bootstrap Minimal 6 Baris di `public/config.js`):**
+  1. Buka repositori hasil fork Anda di GitHub → file `public/config.js` → ikon pensil (**Edit this file**).
+  2. Cukup isi bootstrap minimal berikut (tanpa perlu mengisi ratusan baris `site` & `adsense`):
 
 ```javascript
 /**
- * Mind Log — File Konfigurasi Pusat (public/config.js)
+ * Mind Log — Bootstrap Minimal Cloudflare D1 (public/config.js)
  */
 window.DEVLOG_CONFIG = {
   storageMode: "d1",
-  site: {
-    title: "Mind Log", // Ganti dengan nama brand/blog Anda
-    description: "Catatan developer, dokumentasi teknis, dan arsip pemikiran.",
-    author: "Nama Anda",
-    baseUrl: "https://domainanda.com", // Atau "" untuk deteksi otomatis
-    language: "id-ID", // "id-ID" (Indonesia) atau "en-US" (English)
-    palette: "professional", // professional, geeky, macho, feminist, modern, youthful, atau edisi Iron Maiden
-    paletteMode: "light", // "light" atau "dark"
-    logoStyle: "auto",
-    logoSlogan: "",
-    showHeroKicker: true,
-    heroKicker: "",
-    notesPerPage: 5,
-    footerCopyright: "Nama Anda",
-    footerWhatsapp: "+628986886061", // Kosongkan "" jika tidak dipakai
-  },
-  github: {
-    owner: "",
-    repo: "",
-    branch: "main",
-    notesPath: "content/notes",
-    imagesPath: "content/images",
-  },
   d1: {
-    workerUrl: "https://mindlog-api.NAMA_AKUN.workers.dev", // Ganti dengan URL Worker Anda (tanpa / di akhir)
-  },
-  admin: {
-    passwordHash: "",
-  },
-  adsense: {
-    publisherId: "",
-    enableVerificationScript: false,
-    enableCookieNotice: true,
-    contactEmail: "halo@domainanda.com",
-    contactPhone: "+628986886061",
-    location: "Indonesia",
-    legalEntityName: "Nama Anda / Entitas",
-    aboutBio:
-      "Publikasi catatan teknis, dokumentasi rekayasa perangkat lunak, serta arsip pengetahuan terbuka.",
-    contactNote:
-      "Kami terbuka untuk masukan teknis, koreksi artikel, maupun pertanyaan hak cipta melalui email resmi di bawah ini.",
-    customPrivacyExtra: "",
-    lastUpdated: "2026-12-08",
-  },
+    workerUrl: "https://mindlog-api.NAMA_AKUN.workers.dev"
+  }
 };
 ```
 
-4. Klik **Commit changes...** ke branch `main`.
+  3. Klik **Commit changes...** ke branch `main`. Selanjutnya, saat Anda login ke Editor Room untuk pertama kali dengan `ADMIN_SECRET`, pengaturan bawaan otomatis disinkronkan ke tabel `site_config` D1 dan seluruh pengeditan berikutnya langsung tersimpan di D1.
 
 ---
 
@@ -179,6 +145,7 @@ window.DEVLOG_CONFIG = {
    - **Framework preset:** `Vite`
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
+   - *(Opsional — Jika memilih Opsi 1 di Langkah 5 tanpa mengedit `public/config.js`):* buka **Environment variables (advanced)** dan tambahkan `VITE_STORAGE_MODE` = `d1` serta `VITE_D1_WORKER_URL` = `https://mindlog-api.NAMA_AKUN.workers.dev`.
 4. Klik **Save and Deploy**.
 5. Tunggu 1–2 menit hingga proses build selesai. Website Anda kini aktif di alamat sementara `https://NAMA_PROYEK.pages.dev`.
 
@@ -207,7 +174,7 @@ window.DEVLOG_CONFIG = {
    - Menulis, mengedit, menyimpan *Draft* (tersembunyi dari publik & tersimpan aman di D1), serta mengunci segmen rahasia dengan `:::locked:::`.
    - Mengunggah gambar yang otomatis dikompresi ke WebP dan disimpan di tabel `images` D1.
    - Memantau **Statistik Pengunjung Manusia & Crawler Bot** (Googlebot, Bingbot, GPTBot, ClaudeBot, dll.) di tab **Statistik**.
-   - Mengubah tema, bahasa (`id-ID` / `en-US`), logo CSS, serta menyalin ulang `public/config.js` untuk di-commit ke GitHub bila ada perubahan tampilan.
+   - Mengubah tema, bahasa (`id-ID` / `en-US`), logo CSS, gaya Hero, 10 slot Banner Rotator, maupun data AdSense & Legal — seluruhnya otomatis tersimpan ke tabel **`site_config`** di D1 tanpa perlu commit `public/config.js` ke GitHub.
 
 ---
 
@@ -218,8 +185,8 @@ Dengan domain kustom aktif di Cloudflare Pages + D1, website Anda sudah memenuhi
 1. Buka **Editor Room → AdSense & Legal**.
 2. Pastikan **Email Kontak Resmi** valid dan aktif, serta seluruh 5 halaman wajib (*About, Privacy Policy, Terms & Conditions, Disclaimer, Contact*) terisi lengkap.
 3. Terbitkan minimal **12–15 catatan berstatus Published** yang orisinal (> 300 kata publik di luar blok gembok).
-4. Setelah mendaftar di AdSense, masukkan **Publisher ID** (`ca-pub-...`) di tab **AdSense & Legal**, centang opsi verifikasi skrip, lalu simpan perubahan ke `public/config.js` di repo GitHub Anda.
-5. Unduh `ads.txt` dan letakkan di `public/ads.txt` pada repo GitHub Anda (atau isi variable `ADSENSE_PUBLISHER_ID` di Cloudflare Worker).
+4. Setelah mendaftar di AdSense, masukkan **Publisher ID** (`ca-pub-...`) di tab **AdSense & Legal**, centang opsi verifikasi skrip, lalu klik **Simpan Pengaturan AdSense** — data langsung tersimpan ke D1 `site_config` dan endpoint `/ads.txt` Worker ikut membaca `publisherId` dari D1 secara otomatis!
+5. *(Opsional)* Isi variable `ADSENSE_PUBLISHER_ID` di Cloudflare Worker atau letakkan `public/ads.txt` di repo GitHub Anda.
 6. Daftarkan `https://domainanda.com/sitemap.xml` (atau `https://mindlog-api.NAMA_AKUN.workers.dev/sitemap.xml` untuk sitemap dinamis langsung dari D1) ke Google Search Console.
 
 ---
@@ -228,10 +195,10 @@ Dengan domain kustom aktif di Cloudflare Pages + D1, website Anda sudah memenuhi
 
 ### 1. Saat Config Diubah
 - **Jika diubah lewat Editor Room (`Tampilan & Config` / `AdSense & Legal`):**
-  - Perubahan hanya ditulis ke `localStorage` browser Anda (`devlog_runtime_config_override`) sehingga langsung terlihat *live* di perangkat Anda saja. Pengunjung lain **belum** terpengaruh.
-- **Jika file `public/config.js` di-commit ke branch `main` GitHub:**
-  - Memicu **Cloudflare Pages** melakukan auto-build (`npm run build` → `dist/`) dan memperbarui aset statis di CDN global Cloudflare (±1–2 menit).
-  - **Database Cloudflare D1 dan Worker tidak tersentuh/tidak ter-reset.** Seluruh catatan, gambar, dan statistik tetap utuh.
+  - Perubahan langsung tersimpan di `localStorage` browser Anda dan otomatis disinkronkan ke tabel **`site_config`** di **Cloudflare D1** (`POST /api/config`) begitu Anda login dengan `ADMIN_SECRET`.
+  - Seluruh pengunjung publik langsung membaca konfigurasi terbaru dari D1 (`GET /api/config`) secara *live* tanpa rebuild Cloudflare Pages dan tanpa perlu menyentuh/meng-commit `public/config.js` di GitHub lagi.
+- **Jika file `public/config.js` bootstrap diubah di branch `main` GitHub:**
+  - Hanya diperlukan sekali di awal instalasi (atau jika URL Worker berubah). **Database Cloudflare D1 dan Worker tidak tersentuh/tidak ter-reset.**
 - **Jika variabel Worker diubah (`ADMIN_SECRET`, `ALLOWED_ORIGIN`, `SITE_BASE_URL`, `ADSENSE_PUBLISHER_ID`):**
   - Diubah melalui **Cloudflare Dashboard → Worker → Settings → Variables and Secrets** dan langsung berlaku pada API Worker tanpa perlu rebuild Cloudflare Pages.
 
@@ -259,5 +226,5 @@ Dengan domain kustom aktif di Cloudflare Pages + D1, website Anda sudah memenuhi
 | **Error CORS / `403 Origin tidak diizinkan`** | `ALLOWED_ORIGIN` di Worker tidak cocok dengan domain yang dibuka di browser. | Buka **Worker → Settings → Variables and Secrets → `ALLOWED_ORIGIN`**, pastikan berisi origin persis (misal `https://domainanda.com,https://nama-proyek.pages.dev`) tanpa `/` di akhir. |
 | **"Token Admin Worker ditolak oleh server Cloudflare"** | `ADMIN_SECRET` belum dibuat sebagai Secret, salah ketik, atau belum di-deploy ulang. | Periksa **Worker → Settings → Variables and Secrets**, pastikan ada Secret bernama persis `ADMIN_SECRET` dan klik Deploy jika diminta. |
 | **Terkena blokir `429 Too Many Requests` saat login** | Fitur anti-brute-force Worker mengunci IP selama 15 menit setelah 5x salah token. | Tunggu sesuai hitungan detik pada pesan error, lalu login ulang dengan token `ADMIN_SECRET` yang benar. |
-| **Error `DB is undefined` / `500` dari Worker** | Binding D1 `DB` belum terhubung ke Worker atau `schema.sql` belum dijalankan. | Cek **Worker → Settings → Bindings** (Variable name wajib `DB` mengarah ke `mindlog-db`) dan pastikan 4 tabel dari `schema.sql` sudah dibuat di Console D1. |
+| **Error `DB is undefined` / `500` dari Worker** | Binding D1 `DB` belum terhubung ke Worker atau `schema.sql` belum dijalankan. | Cek **Worker → Settings → Bindings** (Variable name wajib `DB` mengarah ke `mindlog-db`) dan pastikan ke-5 tabel dari `schema.sql` (`notes`, `images`, `page_views`, `auth_rate_limits`, `site_config`) sudah dibuat di Console D1. |
 | **Gambar gagal diunggah ("melewati batas aman D1")** | Ukuran payload WebP melebihi batas aman row D1 (`550 KB`). | Kompresor bawaan mengecilkan gambar ke `< 450 KB`; untuk gambar beresolusi sangat ekstrem, perkecil dimensi atau *crop* gambar sebelum diunggah. |

@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Panduan Pemula Google AdSense &amp; Strategi Slot Iklan (Menu 7) — Mind Log</title>
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-muted: #f1f5f9;
+        --border: #cbd5e1;
+        --text: #0f172a;
+        --text-muted: #475569;
+        --accent: #0284c7;
+        --accent-soft: #e0f2fe;
+        --ok-bg: #ecfdf5;
+        --ok-border: #6ee7b7;
+        --ok-text: #065f46;
+        --warn-bg: #fffbeb;
+        --warn-border: #fcd34d;
+        --warn-text: #92400e;
+        --danger-bg: #fef2f2;
+        --danger-border: #fca5a5;
+        --danger-text: #991b1b;
+        --code-bg: #0f172a;
+        --code-text: #e2e8f0;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --surface: #111827;
+          --surface-muted: #1e293b;
+          --border: #334155;
+          --text: #f1f5f9;
+          --text-muted: #94a3b8;
+          --accent: #38bdf8;
+          --accent-soft: #0c4a6e;
+          --ok-bg: #052e16;
+          --ok-border: #166534;
+          --ok-text: #86efac;
+          --warn-bg: #451a03;
+          --warn-border: #b45309;
+          --warn-text: #fde68a;
+          --danger-bg: #450a0a;
+          --danger-border: #991b1b;
+          --danger-text: #fecaca;
+          --code-bg: #020617;
+          --code-text: #e2e8f0;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.68;
+        padding: 2rem 1rem 4rem;
+      }
+
+      .container {
+        max-width: 980px;
+        margin: 0 auto;
+      }
+
+      header.hero {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 1.85rem 2rem;
+        margin-bottom: 1.5rem;
+      }
+
+      .eyebrow {
+        display: inline-block;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--accent);
+        background: var(--accent-soft);
+        padding: 0.25rem 0.65rem;
+        border-radius: 6px;
+        margin-bottom: 0.75rem;
+      }
+
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: clamp(1.5rem, 3vw, 2.05rem);
+        line-height: 1.25;
+      }
+
+      .lead {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 0.98rem;
+      }
+
+      nav.toc {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 1.15rem 1.5rem;
+        margin-bottom: 1.5rem;
+      }
+
+      nav.toc h2 {
+        margin: 0 0 0.65rem;
+        font-size: 0.95rem;
+      }
+
+      nav.toc ol {
+        margin: 0;
+        padding-left: 1.25rem;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 0.4rem 1.5rem;
+        font-size: 0.9rem;
+      }
+
+      nav.toc a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      nav.toc a:hover {
+        text-decoration: underline;
+      }
+
+      section.card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 1.55rem 1.8rem;
+        margin-bottom: 1.5rem;
+      }
+
+      section.card h2 {
+        margin-top: 0;
+        font-size: 1.26rem;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 0.55rem;
+      }
+
+      section.card h3 {
+        margin-top: 1.3rem;
+        margin-bottom: 0.45rem;
+        font-size: 1.03rem;
+      }
+
+      p,
+      li {
+        font-size: 0.94rem;
+      }
+
+      .callout {
+        border-radius: 10px;
+        padding: 0.95rem 1.15rem;
+        margin: 1rem 0;
+        font-size: 0.91rem;
+        border: 1px solid var(--border);
+        background: var(--surface-muted);
+      }
+
+      .callout.ok {
+        background: var(--ok-bg);
+        border-color: var(--ok-border);
+        color: var(--ok-text);
+      }
+
+      .callout.warn {
+        background: var(--warn-bg);
+        border-color: var(--warn-border);
+        color: var(--warn-text);
+      }
+
+      .callout.danger {
+        background: var(--danger-bg);
+        border-color: var(--danger-border);
+        color: var(--danger-text);
+      }
+
+      .step-list {
+        display: grid;
+        gap: 1rem;
+        margin-top: 0.9rem;
+      }
+
+      .step-box {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.05rem 1.25rem;
+        background: var(--surface-muted);
+      }
+
+      .step-num {
+        display: inline-block;
+        font-size: 0.74rem;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--accent);
+        background: var(--accent-soft);
+        padding: 0.18rem 0.55rem;
+        border-radius: 6px;
+        margin-bottom: 0.45rem;
+      }
+
+      .step-box h3 {
+        margin: 0 0 0.45rem;
+        font-size: 1.02rem;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 1rem 0;
+        font-size: 0.88rem;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 0.65rem 0.75rem;
+        border: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--surface-muted);
+        font-weight: 700;
+      }
+
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.85em;
+        background: var(--surface-muted);
+        padding: 0.12rem 0.35rem;
+        border-radius: 5px;
+      }
+
+      pre {
+        background: var(--code-bg);
+        color: var(--code-text);
+        padding: 1rem 1.1rem;
+        border-radius: 10px;
+        overflow-x: auto;
+        font-size: 0.82rem;
+        line-height: 1.55;
+        margin: 0.75rem 0;
+      }
+
+      pre code {
+        background: transparent;
+        padding: 0;
+        color: inherit;
+        font-size: inherit;
+      }
+
+      .grid-slots {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 1rem;
+        margin-top: 0.85rem;
+      }
+
+      .slot-box {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.05rem 1.25rem;
+        background: var(--surface-muted);
+      }
+
+      .slot-box h3 {
+        margin-top: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+
+      .badge {
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 0.18rem 0.55rem;
+        border-radius: 6px;
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      footer.doc-footer {
+        text-align: center;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        margin-top: 2rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header class="hero">
+        <span class="eyebrow">Dokumentasi AdSense Pemula &amp; Teknis — Mind Log</span>
+        <h1>Panduan Lengkap Menu 7 (AdSense &amp; Legal): Dari Nol Hingga Disetujui &amp; Penempatan Iklan</h1>
+        <p class="lead">
+          Panduan praktis langkah demi langkah untuk pemilik website yang <strong>baru pertama kali mendaftar Google AdSense</strong>:
+          memahami isi Menu <strong>7. AdSense &amp; Legal</strong> di Mode Advanced, urutan kerja agar lolos peninjauan reviewer,
+          strategi pengisian snippet verifikasi tanpa bentrok, hingga strategi penempatan 3 slot iklan manual setelah akun disetujui.
+        </p>
+      </header>
+
+      <nav class="toc" aria-label="Daftar Isi">
+        <h2>Daftar Isi</h2>
+        <ol>
+          <li><a href="#mengenal-menu-9">Mengenal Panel 7. AdSense &amp; Legal</a></li>
+          <li><a href="#urutan-persiapan">Tahap 1: Urutan Kerja Sebelum Daftar AdSense</a></li>
+          <li><a href="#strategi-verifikasi">Tahap 2: Daftar &amp; Strategi Pengisian Snippet Verifikasi (Agar Lolos Review)</a></li>
+          <li><a href="#menu9-vs-menu10">Perbandingan Menu 7 vs Menu 8 (Hindari Pasang Kode Ganda)</a></li>
+          <li><a href="#tahap-pasca-approve">Tahap 3: Setelah Disetujui — Cara Aktivasi Slot Iklan Manual</a></li>
+          <li><a href="#strategi-slot">Tahap 4: Strategi Penempatan &amp; Format Ideal Per Slot Artikel</a></li>
+          <li><a href="#smart-split-autofill">Cara Kerja Smart Split, Auto-Fill JS &amp; Smart Paste</a></li>
+          <li><a href="#pengaman-off">Sistem Pengaman Default OFF &amp; Anti-Pelanggaran</a></li>
+          <li><a href="#file-terkait">Struktur Konfigurasi &amp; Daftar File Terkait</a></li>
+        </ol>
+      </nav>
+
+      <!-- BAGIAN 1 -->
+      <section id="mengenal-menu-9" class="card">
+        <h2>1. Mengenal Panel <code>7. AdSense &amp; Legal</code> di Advanced Config</h2>
+        <p>
+          Untuk membuka panel ini, masuk ke <strong>Editor Room</strong> → buka tab <strong>Tampilan &amp; Config</strong>
+          → aktifkan <strong>Mode Advanced</strong> → pilih menu <strong>7. AdSense &amp; Legal</strong>.
+          Di dalamnya terdapat <strong>3 blok utama</strong> yang bekerja berurutan:
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Blok di Menu 7</th>
+              <th>Fungsi Utama</th>
+              <th>Kapan Digunakan</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. Audit Prasyarat Persetujuan Google AdSense</strong></td>
+              <td>Memeriksa otomatis 7 syarat penting review AdSense secara <em>real-time</em> (halaman wajib, email, jumlah &amp; panjang artikel, cookie banner, domain TLD, dan Publisher ID).</td>
+              <td>Dipakai <strong>sebelum</strong> mendaftar AdSense untuk memastikan seluruh indikator sudah hijau.</td>
+            </tr>
+            <tr>
+              <td><strong>2. Data Pengajuan AdSense, Identitas Legal &amp; Slot Iklan Manual</strong></td>
+              <td>Mengisi Publisher ID, kontak resmi, profil halaman legal, skrip verifikasi/Auto Ads, banner cookie, serta 3 slot iklan manual artikel yang default-nya <strong>OFF</strong>.</td>
+              <td>Identitas diisi <strong>sebelum</strong> daftar; verifikasi dinyalakan <strong>saat</strong> review; slot manual dinyalakan <strong>setelah</strong> disetujui.</td>
+            </tr>
+            <tr>
+              <td><strong>3. Generator File <code>ads.txt</code></strong></td>
+              <td>Membuat baris deklarasi resmi <code>google.com, pub-..., DIRECT, f08c47fec0942fa0</code> beserta tombol Salin, Unduh, atau Commit langsung ke GitHub.</td>
+              <td>Dipasang <strong>segera setelah</strong> punya Publisher ID (baik saat pengajuan maupun setelah disetujui).</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- BAGIAN 2 -->
+      <section id="urutan-persiapan" class="card">
+        <h2>2. Tahap 1 — Urutan Kerja Sebelum Mendaftar Google AdSense</h2>
+        <p>
+          Kesalahan paling sering pemula adalah mendaftar AdSense terlalu cepat saat blog masih kosong atau memakai domain pratinjau.
+          Ikuti urutan berikut sebelum membuka situs pendaftaran Google AdSense:
+        </p>
+
+        <div class="step-list">
+          <div class="step-box">
+            <span class="step-num">Langkah 1</span>
+            <h3>Gunakan Domain Kustom TLD Milik Sendiri</h3>
+            <p>
+              Pastikan situs sudah terpasang di domain utama seperti <code>domainanda.com</code>, <code>.id</code>, atau <code>.dev</code>.
+              Audit Menu 7 otomatis memberi peringatan jika situs masih diakses dari <code>localhost</code>, <code>.github.io</code>,
+              <code>.pages.dev</code>, atau <code>.run.app</code> karena pengajuan AdSense memerlukan domain tingkat atas (TLD).
+            </p>
+          </div>
+
+          <div class="step-box">
+            <span class="step-num">Langkah 2</span>
+            <h3>Terbitkan Minimal 12–15 Artikel Publik Berkualitas (Bukan Draft)</h3>
+            <p>
+              Google AdSense menilai kelayakan situs dari kedalaman artikel yang bisa dibaca publik dan Googlebot:
+            </p>
+            <ul>
+              <li>Buat minimal <strong>12–15 catatan</strong> dengan status <strong>Published</strong>.</li>
+              <li>Usahakan rata-rata panjang konten publik <strong>&ge; 300 kata</strong> per artikel (idealnya 500–900 kata yang terstruktur dengan sub-judul H2/H3 dan paragraf informatif).</li>
+              <li><strong>Penting untuk pengguna Mind Log:</strong> Teks yang berada di dalam blok gembok terenkripsi <code>:::locked:::</code> tidak dibaca Googlebot dan <em>tidak dihitung</em> dalam audit panjang artikel. Pastikan materi di luar gembok tetap utuh dan bermanfaat.</li>
+              <li>Hindari artikel <code>Published</code> yang terlalu pendek (&lt; 200 kata / <em>thin content</em>). Jika belum selesai ditulis, simpan sebagai <code>Draft</code> terlebih dahulu.</li>
+            </ul>
+          </div>
+
+          <div class="step-box">
+            <span class="step-num">Langkah 3</span>
+            <h3>Lengkapi Identitas Legal &amp; 5 Halaman Wajib di Menu 7</h3>
+            <p>
+              Reviewer AdSense wajib melihat halaman kepercayaan (<em>Trust Pages</em>) dan kejelasan pengelola situs:
+            </p>
+            <ol>
+              <li>Buka formulir <strong>Data Pengajuan AdSense &amp; Identitas Legal</strong> di Menu 7.</li>
+              <li>Klik tombol <strong>Isi Ulang Default Otomatis</strong> untuk mengisi nama entitas pengelola, nomor WhatsApp/telepon (mewarisi footer WA), tanggal pembaruan legal, deskripsi <em>Tentang Kami</em>, dan pesan pengantar <em>Kontak</em>.</li>
+              <li>Ganti <strong>Email Kontak Resmi Pemilik</strong> dari placeholder (<code>@example.com</code>) ke alamat email aktif Anda sendiri.</li>
+              <li>Centang <strong>Tampilkan banner pemberitahuan cookie privasi</strong> (<code>enableCookieNotice</code>) untuk kepatuhan privasi iklan.</li>
+              <li>Klik <strong>Simpan Pengaturan AdSense</strong>, lalu cek satu per satu tautan <strong>Pratinjau Halaman Wajib</strong> (<em>Tentang Kami</em>, <em>Kebijakan Privasi</em>, <em>Syarat &amp; Ketentuan</em>, <em>Disclaimer</em>, dan <em>Kontak</em>) untuk memastikan datanya sudah sesuai.</li>
+            </ol>
+          </div>
+
+          <div class="step-box">
+            <span class="step-num">Langkah 4</span>
+            <h3>Pastikan Indeks Google &amp; Cek Audit Menu 7</h3>
+            <p>
+              Daftarkan domain ke <strong>Google Search Console</strong> (Anda bisa menempelkan meta tag verifikasi Search Console melalui
+              <strong>Menu 8. Custom Script</strong>), lalu kirim <code>https://domainanda.com/sitemap.xml</code>.
+              Periksa kembali kotak <strong>Audit Prasyarat Persetujuan Google AdSense</strong> di bagian atas Menu 7 sampai
+              minimal <strong>6/7 syarat berstatus Siap</strong> (sisa 1 syarat yaitu Publisher ID akan diisi pada Tahap 2).
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- BAGIAN 3 -->
+      <section id="strategi-verifikasi" class="card">
+        <h2>3. Tahap 2 — Pendaftaran &amp; Strategi Pengisian Snippet Verifikasi Hingga Disetujui</h2>
+        <p>
+          Saat mendaftar pertama kali di <code>adsense.google.com</code>, Google akan memberi Anda <strong>Publisher ID</strong>
+          berformat <code>ca-pub-XXXXXXXXXXXXXXXX</code> dan meminta Anda menempelkan kode verifikasi AdSense di tag <code>&lt;head&gt;</code> situs.
+        </p>
+
+        <div class="callout ok">
+          <strong>Strategi Terbaik Pemula di Mind Log:</strong> Anda <strong>tidak perlu</strong> menyalin-tempel tag
+          <code>&lt;script async src="...adsbygoogle.js..."&gt;</code> secara manual ke file HTML maupun Menu 8.
+          Cukup gunakan <strong>Publisher ID + Checkbox Verifikasi di Menu 7</strong>!
+        </div>
+
+        <ol>
+          <li>
+            <strong>Masukkan Publisher ID di Menu 7:</strong> Tempelkan ID Anda (misal <code>ca-pub-1234567890123456</code>) ke kolom
+            <strong>Google AdSense Publisher ID</strong>.
+          </li>
+          <li>
+            <strong>Centang <code>Aktifkan injeksi skrip verifikasi Google AdSense (Auto Ads)</code>:</strong><br />
+            Ketika dicentang dan Publisher ID valid, Mind Log otomatis menyuntikkan dua elemen resmi ke dalam <code>&lt;head&gt;</code>:
+            <pre><code>&lt;meta name="google-adsense-account" content="ca-pub-1234567890123456" /&gt;
+&lt;script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-1234567890123456" crossorigin="anonymous"&gt;&lt;/script&gt;</code></pre>
+            Kedua tag ini hanya disuntikkan pada <strong>halaman publik yang terindeks</strong> (Beranda, Artikel Published, Arsip Tag, dan 5 Halaman Legal) dan otomatis dimatikan di Editor Room maupun catatan Draft.
+          </li>
+          <li>
+            <strong>Biarkan Seluruh Slot Iklan Manual Tetap OFF Selama Masa Review:</strong><br />
+            Jangan mencentang <em>Konfirmasi situs &amp; akun sudah disetujui reviewer Google AdSense</em>, biarkan saklar utama manual ads
+            <strong>OFF</strong>, dan biarkan Slot 1, 2, 3 tetap <strong>OFF</strong>. Tujuannya agar halaman artikel tidak menampilkan
+            kotak kosong yang dapat menurunkan penilaian pengalaman pengguna oleh reviewer AdSense.
+          </li>
+          <li>
+            <strong>Pasang File <code>ads.txt</code>:</strong><br />
+            Gulir ke bagian bawah Menu 7 pada <strong>Generator File <code>ads.txt</code></strong>.
+            <ul>
+              <li>Jika memakai <strong>Mode GitHub</strong> (dan sudah login GitHub PAT): klik tombol <strong>Commit ke GitHub</strong> agar <code>public/ads.txt</code> terunggah otomatis.</li>
+              <li>Jika memakai <strong>Mode GitHub tanpa login</strong>: klik <strong>Unduh ads.txt</strong> lalu simpan ke folder <code>public/ads.txt</code> di repositori Anda sebelum deploy.</li>
+              <li>Jika memakai <strong>Mode Cloudflare D1</strong>: cukup klik <strong>Simpan Pengaturan AdSense</strong> (pastikan sudah login Worker <code>ADMIN_SECRET</code>), maka endpoint <code>https://domainanda.com/ads.txt</code> otomatis disajikan oleh <code>worker.js</code>.</li>
+            </ul>
+          </li>
+          <li>
+            <strong>Simpan &amp; Sinkronkan Deploy:</strong><br />
+            Klik <strong>Simpan Pengaturan AdSense</strong>. Pada Mode GitHub tanpa token PAT, buka <strong>Menu 11 (Sync D1 &amp; Bootstrap config.js)</strong> untuk menyalin
+            <code>public/config.js</code> ke repositori lalu deploy. Pastikan saat membuka URL publik lalu <em>View Page Source / Inspect Elements</em>,
+            meta <code>google-adsense-account</code> dan skrip <code>adsbygoogle.js</code> sudah muncul.
+          </li>
+          <li>
+            <strong>Ajukan Peninjauan di Dashboard AdSense:</strong><br />
+            Kembali ke dashboard Google AdSense, pilih metode verifikasi <em>AdSense code snippet</em> atau <em>Meta tag</em>, centang konfirmasi bahwa kode sudah dipasang, lalu klik <strong>Verify / Request Review</strong>. Selama menunggu hasil (umumnya beberapa hari hingga 2–4 minggu), terus terbitkan artikel orisinal dan jangan ubah-ubah Publisher ID.
+          </li>
+        </ol>
+      </section>
+
+      <!-- BAGIAN 4 -->
+      <section id="menu9-vs-menu10" class="card">
+        <h2>4. Perbandingan Menu 7 vs Menu 8 (Hindari Pasang Snippet AdSense Ganda!)</h2>
+        <p>
+          Mind Log memiliki <strong>Menu 7 (AdSense &amp; Legal)</strong> dan
+          <strong>Menu 8 (Custom Script)</strong>. Keduanya punya peran berbeda:
+        </p>
+
+        <div class="callout danger">
+          <strong>Peringatan Penting:</strong> Jangan memasukkan skrip <code>adsbygoogle.js</code> di <strong>Menu 7</strong> dan juga
+          memilih preset <em>Google AdSense</em> di <strong>Menu 8</strong> secara bersamaan. Memuat skrip AdSense dua kali dapat memicu
+          peringatan duplikasi <em>ad tag</em>.
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Kebutuhan</th>
+              <th>Gunakan Menu Mana?</th>
+              <th>Alasan</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Verifikasi Google AdSense, <code>ads.txt</code>, Auto Ads, dan 3 Slot Iklan Manual di artikel</td>
+              <td><strong>Menu 7 — AdSense &amp; Legal</strong></td>
+              <td>Terintegrasi penuh dengan validasi Publisher ID, proteksi Editor/Draft, meta <code>google-adsense-account</code>, dan posisi slot artikel yang rapi.</td>
+            </tr>
+            <tr>
+              <td>Google Search Console (verifikasi meta), Google Analytics (GA4), Google Tag Manager, atau Cloudflare Web Analytics</td>
+              <td><strong>Menu 8 — Custom Script</strong></td>
+              <td>Memiliki preset khusus dan kontrol penempatan <code>&lt;head&gt;</code> atau akhir <code>&lt;body&gt;</code> untuk layanan pihak ketiga non-AdSense.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- BAGIAN 5 -->
+      <section id="tahap-pasca-approve" class="card">
+        <h2>5. Tahap 3 — Setelah Disetujui AdSense: Cara Aktivasi Slot Iklan Manual</h2>
+        <p>
+          Begitu Anda menerima email konfirmasi dari Google AdSense bahwa situs Anda <strong>sudah disetujui dan siap menayangkan iklan</strong>,
+          Anda memiliki dua opsi:
+        </p>
+        <ul>
+          <li>
+            <strong>Opsi A (Auto Ads Saja):</strong> Cukup biarkan pengaturan Tahap 2 apa adanya (<code>Aktifkan injeksi skrip verifikasi Google AdSense (Auto Ads)</code> tetap tercentang) dan atur penempatan otomatis dari dashboard Google AdSense.
+          </li>
+          <li>
+            <strong>Opsi B (Slot Iklan Manual Terkontrol — Direkomendasikan untuk Tampilan Rapi):</strong> Mengaktifkan 1–3 slot khusus di dalam body artikel lewat Menu 7 agar iklan tidak muncul di posisi yang merusak header, daftar blok kode, atau blok terenkripsi.
+          </li>
+        </ul>
+
+        <h3>Langkah Aktivasi Opsi B (Slot Manual):</h3>
+        <ol>
+          <li>Masuk ke dashboard <strong>Google AdSense → Ads → By ad unit</strong>.</li>
+          <li>
+            Buat unit iklan yang diperlukan:
+            <ul>
+              <li>1 unit <strong>Display ads</strong> (pilih ukuran <em>Responsive</em>) — untuk posisi Atas dan/atau Bawah artikel.</li>
+              <li>1 unit <strong>In-article ads</strong> — khusus untuk posisi Tengah artikel.</li>
+              <li><em>(Opsional)</em> 1 unit <strong>Multiplex ads</strong> — jika ingin menampilkan kisi rekomendasi iklan di akhir artikel.</li>
+            </ul>
+          </li>
+          <li>Buka <strong>Editor Room → Mode Advanced → 7. AdSense &amp; Legal</strong>.</li>
+          <li>Centang <strong>Konfirmasi situs &amp; akun sudah disetujui reviewer Google AdSense</strong>.</li>
+          <li>Centang <strong>Aktifkan slot iklan manual artikel</strong>.</li>
+          <li>Tempelkan kode unit dari AdSense (atau ketik angka <strong>Slot ID</strong>-nya) ke masing-masing posisi yang ingin dinyalakan, ubah saklar slot menjadi <strong>ON</strong>, lalu klik <strong>Simpan Pengaturan AdSense</strong>.</li>
+        </ol>
+      </section>
+
+      <!-- BAGIAN 6 -->
+      <section id="strategi-slot" class="card">
+        <h2>6. Tahap 4 — Strategi Penempatan &amp; Format Ideal Per Slot Artikel</h2>
+        <p>
+          Tidak semua slot wajib dinyalakan sekaligus. Anda bebas menyalakan 1, 2, atau seluruh 3 slot strategis sesuai panjang artikel
+          dan apakah Anda juga menyalakan <em>Auto Ads</em> di dashboard AdSense:
+        </p>
+
+        <div class="grid-slots">
+          <article class="slot-box">
+            <h3>
+              <span>Slot 1: Awal Artikel (<code>topArticle</code>) — Di Bawah Header / Sebelum Isi</span>
+              <span class="badge">Ideal: Display Responsive</span>
+            </h3>
+            <p>
+              <strong>Posisi di Halaman:</strong> Muncul tepat di bawah judul artikel, metadata tanggal/penulis, dan tag topik,
+              sebelum paragraf pembuka.
+            </p>
+            <p>
+              <strong>Format Ideal:</strong> <code>Display Responsive</code> (<code>data-ad-format="auto"</code>,
+              <code>data-full-width-responsive="true"</code>). Unit ini memiliki tingkat <em>viewability</em> tertinggi karena langsung
+              terlihat saat pembaca mulai membaca.
+            </p>
+            <p>
+              <strong>Strategi Pemula:</strong> Jika artikel Anda memakai gambar sampul besar di atas judul atau Anda sudah mengaktifkan
+              <em>Anchor / Vignette Auto Ads</em> di AdSense, pertimbangkan untuk membiarkan Slot 1 <strong>OFF</strong> dan fokus pada
+              Slot 2 + Slot 3 agar layar pertama tetap bersih dan ramah pembaca. Nyalakan Slot 1 jika ingin fokus monetisasi maksimal
+              dengan Auto Ads dimatikan.
+            </p>
+            <pre><code>&lt;ins class="adsbygoogle"
+     style="display:block"
+     data-ad-client="ca-pub-XXXXXXXXXXXXXXXX"
+     data-ad-slot="XXXXXXXXXX"
+     data-ad-format="auto"
+     data-full-width-responsive="true"&gt;&lt;/ins&gt;
+&lt;script&gt;
+     (adsbygoogle = window.adsbygoogle || []).push({});
+&lt;/script&gt;</code></pre>
+          </article>
+
+          <article class="slot-box">
+            <h3>
+              <span>Slot 2: Tengah Artikel (<code>midArticle</code>) — Di Antara Paragraf Isi</span>
+              <span class="badge">Ideal: In-Article Native / Fluid</span>
+            </h3>
+            <p>
+              <strong>Posisi di Halaman:</strong> Disisipkan otomatis di titik tengah alami di antara paragraf artikel (hanya jika artikel
+              cukup panjang).
+            </p>
+            <p>
+              <strong>Format Ideal:</strong> <code>In-Article Native</code> (<code>data-ad-layout="in-article"</code>,
+              <code>data-ad-format="fluid"</code>). Tampilan iklannya menyatu seperti kartu editorial sehingga tidak mengganggu alur baca
+              dan biasanya memiliki performa klik terbaik pada artikel tutorial.
+            </p>
+            <p>
+              <strong>Strategi Pemula:</strong> Ini adalah <strong>slot wajib pertama</strong> yang paling disarankan untuk dinyalakan.
+              Pada artikel pendek (&lt; 4 blok atau &lt; 120 kata publik), sistem otomatis melewatkan slot ini sehingga artikel singkat tetap bersih.
+            </p>
+            <pre><code>&lt;ins class="adsbygoogle"
+     style="display:block; text-align:center;"
+     data-ad-layout="in-article"
+     data-ad-format="fluid"
+     data-ad-client="ca-pub-XXXXXXXXXXXXXXXX"
+     data-ad-slot="XXXXXXXXXX"&gt;&lt;/ins&gt;
+&lt;script&gt;
+     (adsbygoogle = window.adsbygoogle || []).push({});
+&lt;/script&gt;</code></pre>
+          </article>
+
+          <article class="slot-box">
+            <h3>
+              <span>Slot 3: Akhir Artikel (<code>bottomArticle</code>) — Sebelum Share Bar</span>
+              <span class="badge">Ideal: Display Responsive atau Multiplex</span>
+            </h3>
+            <p>
+              <strong>Posisi di Halaman:</strong> Tepat setelah paragraf penutup artikel, sebelum tombol bagikan (<code>ShareBar</code>),
+              navigasi artikel Sebelumnya/Berikutnya, dan daftar Artikel Terkait.
+            </p>
+            <p>
+              <strong>Format Ideal:</strong>
+            </p>
+            <ul>
+              <li><strong>Display Responsive</strong> (default): paling aman dan cepat menghasilkan impresi pada akun baru.</li>
+              <li><strong>Multiplex Grid</strong> (<code>data-ad-format="autorelaxed"</code>): ideal jika situs sudah punya banyak trafik dan pembaca suka menelusuri rekomendasi artikel di bagian bawah.</li>
+            </ul>
+            <p>
+              <strong>Strategi Pemula:</strong> Sangat aman dinyalakan berpasangan dengan Slot 2 karena pembaca baru melihatnya setelah
+              selesai menyerap isi artikel.
+            </p>
+            <pre><code>&lt;!-- Contoh output jika memilih format Multiplex --&gt;
+&lt;ins class="adsbygoogle"
+     style="display:block"
+     data-ad-format="autorelaxed"
+     data-ad-client="ca-pub-XXXXXXXXXXXXXXXX"
+     data-ad-slot="XXXXXXXXXX"&gt;&lt;/ins&gt;
+&lt;script&gt;
+     (adsbygoogle = window.adsbygoogle || []).push({});
+&lt;/script&gt;</code></pre>
+          </article>
+        </div>
+
+        <div class="callout warn">
+          <strong>Kombinasi Rekomendasi Untuk Pemula:</strong>
+          Mulailah dengan menyalakan <strong>Slot 2 (In-Article)</strong> + <strong>Slot 3 (Display Responsive)</strong>, lalu evaluasi
+          tampilan di HP &amp; Desktop. Jika masih menyalakan <em>Auto Ads</em> di dashboard AdSense, matikan opsi <em>In-page ads</em> di
+          pengaturan Auto Ads agar tidak bertumpuk dengan slot manual Anda.
+        </div>
+      </section>
+
+      <!-- BAGIAN 7 -->
+      <section id="smart-split-autofill" class="card">
+        <h2>7. Cara Kerja Smart Split, Auto-Fill JS &amp; Smart Paste</h2>
+
+        <h3>A. Smart Split Tengah Artikel (<code>splitHtmlForMidArticleAd</code>)</h3>
+        <p>
+          Untuk menjaga kerapian artikel teknis yang berisi sub-judul, daftar poin, dan blok kode, slot tengah artikel
+          (<code>src/lib/markdown.ts</code>) menerapkan aturan:
+        </p>
+        <ul>
+          <li><strong>Minimal 4 Blok HTML:</strong> Artikel pendek dengan 1–3 blok tidak akan disisipi iklan tengah.</li>
+          <li><strong>Anti-Yatim Heading:</strong> Pemotongan tidak pernah jatuh tepat setelah elemen <code>H1</code>–<code>H6</code>, sehingga judul sub-bab selalu menempel pada paragraf pertamanya.</li>
+          <li><strong>Dukungan Artikel Berblok Gembok:</strong> Jika artikel punya kombinasi blok publik dan blok terenkripsi <code>:::locked:::</code> (&ge; 2 segmen) dengan minimal <strong>120 kata publik</strong>, iklan disisipkan setelah segmen publik pertama.</li>
+        </ul>
+
+        <h3>B. Auto-Fill Snippet &amp; Smart Paste</h3>
+        <ul>
+          <li>
+            <strong>Auto-Fill Kode JS:</strong> Cukup ketik 6–20 digit <code>Slot ID</code> dan pilih format, maka kode resmi
+            <code>&lt;ins class="adsbygoogle"&gt;</code> + <code>(adsbygoogle = window.adsbygoogle || []).push({})</code> otomatis disusun oleh
+            <code>buildAdSenseSlotSnippet</code> (bisa dilihat &amp; disalin lewat panel <em>Preview Kode JS/HTML AdSense Otomatis</em>).
+          </li>
+          <li>
+            <strong>Smart Paste:</strong> Jika Anda menempelkan seluruh kode HTML <code>&lt;ins&gt;...&lt;/ins&gt;</code> dari AdSense
+            langsung ke kolom input <strong>Slot ID AdSense</strong>, sistem otomatis mengekstrak angka <code>Slot ID</code>, memilihkan
+            <code>Format Unit</code> yang sesuai, dan mengisi <code>Publisher ID</code> bila belum terisi.
+          </li>
+          <li>
+            <strong>Custom HTML/JS Override (Opsional):</strong> Tersedia textarea <code>customHtml</code> (maks. 4.000 karakter) di dalam
+            panel preview jika suatu saat Anda ingin mengganti markup unit tertentu secara manual.
+          </li>
+        </ul>
+      </section>
+
+      <!-- BAGIAN 8 -->
+      <section id="pengaman-off" class="card">
+        <h2>8. Sistem Pengaman Default OFF &amp; Kepatuhan Pasca-Aktivasi</h2>
+        <p>
+          Mind Log mewajibkan <strong>5 syarat aktif bersamaan</strong> agar unit iklan manual tampil di browser pengunjung:
+        </p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Lapisan Validasi</th>
+              <th>Syarat Wajib</th>
+              <th>Jika Tidak Terpenuhi</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. Publisher ID Global</strong></td>
+              <td>Valid berformat <code>ca-pub-XXXXXXXXXX</code> (10–20 digit angka)</td>
+              <td>Badge terkunci &amp; seluruh slot otomatis <strong>OFF</strong></td>
+            </tr>
+            <tr>
+              <td><strong>2. Persetujuan Reviewer</strong></td>
+              <td>Checkbox <code>approvedByAdsense</code> dicentang manual oleh Admin</td>
+              <td>Seluruh slot manual tetap <strong>OFF</strong></td>
+            </tr>
+            <tr>
+              <td><strong>3. Saklar Utama Manual Ads</strong></td>
+              <td>Checkbox <code>manualAds.enabled</code> diaktifkan</td>
+              <td>Seluruh slot manual tetap <strong>OFF</strong></td>
+            </tr>
+            <tr>
+              <td><strong>4. Saklar &amp; ID Per-Slot</strong></td>
+              <td><code>slot.enabled === true</code> dan punya <code>slotId</code> valid (6–20 digit) atau <code>customHtml</code></td>
+              <td>Slot tersebut dilewati</td>
+            </tr>
+            <tr>
+              <td><strong>5. Konteks Halaman</strong></td>
+              <td>Berada di halaman baca artikel berstatus <code>published</code></td>
+              <td>Tidak pernah muncul di <code>Draft</code>, Editor Room, Beranda, Arsip Tag, atau halaman Legal</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>
+          <strong>Catatan Keamanan Akun:</strong> Jangan pernah mengklik iklan Anda sendiri saat menguji tampilan halaman live (termasuk menyuruh teman atau bot melakukannya), karena sistem deteksi <em>invalid traffic</em> Google AdSense sangat sensitif pada akun yang baru disetujui.
+        </p>
+      </section>
+
+      <!-- BAGIAN 9 -->
+      <section id="file-terkait" class="card">
+        <h2>9. Struktur Konfigurasi &amp; Daftar File Terkait</h2>
+        <p>Struktur objek <code>adsense.manualAds</code> yang tersimpan pada <code>public/config.js</code> maupun database Cloudflare D1:</p>
+        <pre><code>manualAds: {
+  enabled: false,
+  approvedByAdsense: false,
+  topArticle: {
+    enabled: false,
+    slotId: "",
+    format: "display-responsive",
+    customHtml: ""
+  },
+  midArticle: {
+    enabled: false,
+    slotId: "",
+    format: "in-article",
+    customHtml: ""
+  },
+  bottomArticle: {
+    enabled: false,
+    slotId: "",
+    format: "display-responsive",
+    customHtml: ""
+  }
+}</code></pre>
+
+        <table>
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Peran Teknis</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>src/types/note.ts</code></td>
+              <td>Definisi tipe <code>AdSenseSlotFormat</code>, <code>AdSenseManualSlotConfig</code>, dan <code>AdSenseManualSlotsConfig</code>.</td>
+            </tr>
+            <tr>
+              <td><code>src/lib/adsense.ts</code></td>
+              <td>Audit kesiapan AdSense, validasi Publisher ID &amp; Slot ID, generator <code>ads.txt</code>, generator snippet <code>buildAdSenseSlotSnippet</code>, parser <code>parseAdSenseUnitSnippet</code>, guard <code>isManualAdsGloballyReady</code>, dan injeksi head <code>syncAdSenseHeadTags</code>.</td>
+            </tr>
+            <tr>
+              <td><code>src/lib/config.ts</code></td>
+              <td>Inisialisasi default OFF serta normalisasi runtime konfigurasi <code>adsense.manualAds</code>.</td>
+            </tr>
+            <tr>
+              <td><code>src/lib/markdown.ts</code></td>
+              <td>Fungsi <code>splitHtmlForMidArticleAd</code> untuk membagi HTML artikel secara aman bagi slot tengah artikel.</td>
+            </tr>
+            <tr>
+              <td><code>src/components/AdSenseSlot.tsx</code></td>
+              <td>Komponen perender slot iklan <code>&lt;ins class="adsbygoogle"&gt;</code> dan pemanggil <code>adsbygoogle.push({})</code>.</td>
+            </tr>
+            <tr>
+              <td><code>src/components/NoteDetailView.tsx</code></td>
+              <td>Integrasi <code>topArticle</code>, <code>midArticle</code>, dan <code>bottomArticle</code> khusus catatan berstatus <code>published</code>.</td>
+            </tr>
+            <tr>
+              <td><code>src/components/AdSenseComplianceTab.tsx</code></td>
+              <td>UI Menu <strong>7. AdSense &amp; Legal</strong> (Audit 7 poin, form identitas legal, konfigurasi slot manual, Smart Paste, preview kode JS/HTML, &amp; generator <code>ads.txt</code>).</td>
+            </tr>
+            <tr>
+              <td><code>src/components/LegalPagesView.tsx</code> &amp; <code>CookieConsentBanner.tsx</code></td>
+              <td>5 halaman wajib AdSense dan banner persetujuan cookie privasi pengunjung.</td>
+            </tr>
+            <tr>
+              <td><code>worker.js</code></td>
+              <td>Sanitasi server-side <code>adsense.manualAds</code> pada <code>sanitizeSiteConfigPayload</code> serta penyajian <code>/ads.txt</code> otomatis di Mode Cloudflare D1.</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <footer class="doc-footer">
+        Dokumentasi AdSense &amp; Panduan Pemula Mind Log — <code>doku.adsense.html</code>
+      </footer>
+    </div>
+  </body>
+</html>

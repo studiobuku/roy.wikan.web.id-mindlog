@@ -52,8 +52,8 @@ Pada model ini, Anda tidak perlu membuat proyek Cloudflare Pages maupun membeli 
    - Ikuti **Langkah 3 & Langkah 4** pada [`doku.install.cloudflare-d1.md`](./doku.install.cloudflare-d1.md) (buat `mindlog-db`, jalankan `schema.sql`, deploy `worker.js`, pasang binding `DB` dan Secret `ADMIN_SECRET`).
    - **Bagian Paling Penting (`ALLOWED_ORIGIN`):** Isi variabel `ALLOWED_ORIGIN` pada Worker dengan alamat **origin GitHub Pages Anda** (hanya skema + domain, **tanpa** nama repo dan tanpa `/` di akhir), contoh:
      `https://USERNAME_ANDA.github.io`
-3. **Edit `public/config.js` di Repo GitHub:**
-   - Setel `storageMode: "d1"` dan isi `d1.workerUrl: "https://mindlog-api.NAMA_AKUN.workers.dev"`.
+3. **Edit Bootstrap `public/config.js` di Repo GitHub (Cukup Sekali):**
+   - Cukup isi bootstrap minimal 6 baris (`storageMode: "d1"` dan `d1.workerUrl: "https://mindlog-api.NAMA_AKUN.workers.dev"`). Seluruh pengaturan tampilan, Hero, Logo, Banner Rotator & AdSense nantinya langsung tersimpan di tabel `site_config` D1 dari Editor Room tanpa perlu commit `public/config.js` lagi.
 4. **Aktifkan GitHub Pages:**
    - Buka **Settings → Pages → Source: GitHub Actions** dan biarkan `.github/workflows/deploy.yml` membangun situs Anda.
 5. **Login Editor Room:**
@@ -72,11 +72,8 @@ Model ini cocok jika Anda tidak ingin menautkan akun GitHub ke Cloudflare Pages 
 2. **Siapkan D1 & Worker di Cloudflare:**
    - Ikuti **Langkah 3 & Langkah 4** pada [`doku.install.cloudflare-d1.md`](./doku.install.cloudflare-d1.md).
    - Isi `ALLOWED_ORIGIN` dengan alamat `https://NAMA_PROYEK.pages.dev` (dan custom domain Anda jika ada, dipisahkan koma).
-3. **Konfigurasi `public/config.js` di Komputer Lokal:**
-   - Unduh ZIP / clone repositori ke komputer Anda, lalu edit `public/config.js`:
-     - `storageMode: "d1"`
-     - `d1.workerUrl: "https://mindlog-api.NAMA_AKUN.workers.dev"`
-     - Bagian `github` boleh dibiarkan kosong.
+3. **Bootstrap `public/config.js` di Komputer Lokal (Cukup Sekali):**
+   - Unduh ZIP / clone repositori ke komputer Anda, lalu isi `public/config.js` cukup dengan bootstrap minimal (`storageMode: "d1"` dan `d1.workerUrl: "https://mindlog-api.NAMA_AKUN.workers.dev"` — bagian `github` maupun `site`/`adsense` tidak wajib diisi di file karena akan dikelola langsung di database D1).
 4. **Build Folder `dist` Secara Lokal:**
    Buka terminal di folder proyek dan jalankan:
    ```bash
@@ -88,18 +85,18 @@ Model ini cocok jika Anda tidak ingin menautkan akun GitHub ke Cloudflare Pages 
    - Beri nama proyek (misal `mind-log`).
    - Tarik dan lepas (*drag & drop*) folder **`dist`** hasil build tadi → klik **Deploy site**.
    - *(Opsional)* Tambahkan **Custom domain** di tab **Custom domains** bila domain Anda dikelola di Cloudflare DNS.
-6. **Jika Mengubah `public/config.js` di Kemudian Hari:**
-   - Edit `public/config.js` di komputer Anda, jalankan ulang `npm run build`, lalu unggah ulang folder `dist` ke proyek Cloudflare Pages yang sama. *(Catatan baru, edit artikel, dan upload gambar tidak perlu build ulang karena semuanya langsung tersimpan di D1).*
+6. **Mengubah Pengaturan Tampilan, Hero, Logo, Banner Rotator & AdSense:**
+   - **Tidak perlu build ulang atau upload ulang `dist/`!** Login ke **Editor Room** memakai `ADMIN_SECRET`, lalu ubah apa saja dari menu **Tampilan & Config** maupun **AdSense & Legal** — semuanya langsung tersimpan ke tabel `site_config` di D1 dan langsung tayang untuk semua pengunjung. *(Upload ulang `dist/` hanya diperlukan jika Anda mengganti kode aplikasi atau mengganti URL Worker di `public/config.js`).*
 
 ---
 
 ## Apa yang Terjadi & Terdampak pada Masing-Masing Model Alternatif?
 
-> **Catatan Umum Editor Room:** Pada ketiga model di bawah, mengubah pengaturan langsung di **Editor Room → Tampilan & Config / AdSense & Legal** hanya menyimpan override sementara di `localStorage` browser Anda. Untuk menerapkannya ke semua pengunjung, salin cuplikan `public/config.js` sesuai mekanisme model masing-masing.
+> **Catatan Umum Editor Room:** Pada Model B dan Model C (yang memakai **Cloudflare D1**), seluruh pengaturan tampilan, tema Hero, Logo, 10 slot Banner Rotator, dan AdSense otomatis tersimpan ke tabel `site_config` D1 begitu Anda login dengan `ADMIN_SECRET` — tanpa perlu meng-commit `public/config.js` ke GitHub atau mengunggah ulang `dist/`. Untuk Model A (GitHub Storage), gunakan **Save Config** saat login GitHub PAT untuk commit langsung atau tombol **Unduh `config.js`** / **Salin `config.js`** di Bagian 8.
 
 | Aktivitas | Model A (CF Pages + GitHub Storage) | Model B (GitHub Pages + D1 & Worker) | Model C (Direct Upload + D1 & Worker) |
 | :--- | :--- | :--- | :--- |
-| **Saat `public/config.js` diubah** | Commit ke GitHub memicu **Cloudflare Pages** build ulang `dist/` (±1–2 menit). | Commit ke GitHub memicu **GitHub Actions** build & deploy ulang GitHub Pages (±1–2 menit); D1 tetap utuh. | Edit `public/config.js` di lokal **tidak otomatis tayang**—wajib jalankan `npm run build` lokal lalu upload ulang folder `dist/` ke Cloudflare Pages. |
+| **Saat Config Diubah via Editor Room** | Commit ke `public/config.js` di GitHub memicu **Cloudflare Pages** build ulang `dist/` (±1–2 menit). | **Langsung tersimpan ke tabel `site_config` D1 (`POST /api/config`) & langsung tayang.** Tidak ada commit GitHub maupun rebuild GitHub Actions. *(Edit `public/config.js` hanya jika URL Worker berubah).* | **Langsung tersimpan ke tabel `site_config` D1 (`POST /api/config`) & langsung tayang.** Tidak perlu `npm run build` atau upload ulang `dist/` *(kecuali URL Worker berubah)*. |
 | **Saat artikel diterbitkan (`Simpan & Terbitkan`)** | Menulis `content/notes/<slug>.md` ke repo GitHub (**1 commit baru**) → langsung terbaca dari GitHub API dan ikut memicu build ulang CF Pages. *(Untuk memperbarui `public/sitemap.xml`, klik Sinkronkan SEO ke GitHub atau atur build command `node scripts/generate-seo.mjs && npm run build`).* | Mengirim `POST /api/notes` ke Worker → tersimpan di tabel `notes` D1, langsung tayang, & `/sitemap.xml` Worker ikut update. **Tidak ada commit GitHub maupun rebuild GitHub Pages.** | Mengirim `POST /api/notes` ke Worker → tersimpan di tabel `notes` D1, langsung tayang, & `/sitemap.xml` Worker ikut update. **Tidak perlu rebuild atau upload ulang `dist/`.** |
 | **Saat gambar di-paste (`Ctrl+V` / Upload)** | Dikompres di browser ke **WebP** (`≤1440px`, `<450 KB`) → diunggah ke `content/images/<nama>.webp` di repo GitHub (**1 commit baru**, memicu rebuild CF Pages). Menyisipkan URL `raw.githubusercontent.com/...` ke editor & mengisi `coverImage` jika masih kosong. | Dikompres di browser ke **WebP** (`≤1440px`, `<450 KB`) → diunggah via `POST /api/images` ke tabel `images` D1. Menyisipkan URL `<workerUrl>/api/images/img-...` & mengisi `coverImage` jika kosong. **Tanpa commit GitHub / rebuild Pages.** | Sama seperti Model B: dikompres ke **WebP** di browser lalu disimpan ke tabel `images` D1 lewat Worker (`POST /api/images`) dan disajikan lewat `GET /api/images/<id>` dengan cache `1 tahun (immutable)`. **Tanpa rebuild / upload ulang `dist/`.** |
 

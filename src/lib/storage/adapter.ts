@@ -1,14 +1,25 @@
 import type {
+  AdminArticleComment,
+  ArticleComment,
+  CommentStatus,
+  CommentsListResponse,
   CompressedImageResult,
   DevLogConfig,
   Note,
+  StatsArchiveEntry,
+  StatsArchiveMonthlySummary,
+  StatsArchiveResponse,
+  StatsArchiveRunResult,
+  StatsArchiveSummary,
   VaultStats,
 } from '../../types/note';
 import {
   exportConfigJsContent,
   isDevPreviewEnvironment,
   markRemoteConfigSynced,
+  normalizeWorkerBaseUrl,
 } from '../config';
+import { isEnglishLang } from '../i18n';
 import {
   countLockedBlocks,
   parseMarkdownWithFrontmatter,
@@ -16,10 +27,200 @@ import {
 } from '../markdown';
 import { createInitialSeedNotes } from '../seedNotes';
 import { generateRobotsTxt, generateSitemapXml } from '../seo';
+import { normalizeArticleVisibility } from '../articleVisibility';
+import {
+  computePeriodViewStatsFromLogs,
+  detectBotFromUserAgent,
+  getStatsPeriodBoundaries,
+  isDayInArchiveRange,
+  isTimestampInRange,
+  type StatsTimeRange,
+} from '../statsAggregates';
 
 const LOCAL_NOTES_KEY = 'mindlog_local_notes_v2';
 const LOCAL_IMAGES_KEY = 'devlog_local_images_v1';
 const LOCAL_STATS_KEY = 'devlog_local_stats_v1';
+const LOCAL_STATS_ARCHIVE_KEY = 'devlog_local_stats_archive_v1';
+const LOCAL_STATS_RETENTION_DAYS = 30;
+const PUBLIC_NOTES_CACHE_KEY = 'devlog_public_notes_cache_v1';
+
+interface LocalStatLog {
+  slug: string;
+  viewerType: 'human' | 'bot';
+  botName: string | null;
+  userAgent?: string;
+  viewedAt: string;
+}
+
+interface LocalArchivedStatBucket {
+  dayDate: string;
+  slug: string;
+  viewerType: 'human' | 'bot';
+  botName: string;
+  sampleUserAgent: string;
+  hitCount: number;
+  lastSeenAt: string;
+  archivedAt: string;
+}
+
+function getLocalArchiveCutoffIso(retentionDays = LOCAL_STATS_RETENTION_DAYS): string {
+  const raw = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+  return new Date(
+    Date.UTC(raw.getUTCFullYear(), raw.getUTCMonth(), raw.getUTCDate(), 0, 0, 0, 0)
+  ).toISOString();
+}
+
+declare global {
+  interface Window {
+    __DEVLOG_INITIAL_NOTES__?: unknown;
+  }
+}
+
+function buildPublicNotesCacheScope(config: DevLogConfig): string {
+  if (config.storageMode === 'd1' && config.d1.workerUrl.trim()) {
+    return `d1:${config.d1.workerUrl.trim().replace(/\/+$/, '')}`;
+  }
+  if (config.storageMode === 'github' && config.github.owner.trim() && config.github.repo.trim()) {
+    return `github:${config.github.owner.trim()}/${config.github.repo.trim()}`;
+  }
+  return 'local';
+}
+
+function coercePreloadedNote(raw: unknown): Note | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Partial<Note>;
+  const slug = typeof item.slug === 'string' ? item.slug.trim() : '';
+  const title = typeof item.title === 'string' ? item.title.trim() : '';
+  if (!slug || !title) return null;
+
+  const contentMd = typeof item.contentMd === 'string' ? item.contentMd : '';
+  const detectedLocked = countLockedBlocks(contentMd);
+  const lockedCount = Math.max(
+    detectedLocked,
+    Number.isFinite(Number(item.lockedCount)) ? Math.max(0, Math.floor(Number(item.lockedCount))) : 0
+  );
+  const nowIso = new Date().toISOString();
+
+  return {
+    id: typeof item.id === 'string' && item.id ? item.id : slug,
+    slug,
+    title,
+    summary: typeof item.summary === 'string' ? item.summary : '',
+    contentMd,
+    tags: Array.isArray(item.tags)
+      ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+      : [],
+    status: item.status === 'draft' ? 'draft' : 'published',
+    hasLockedBlocks: Boolean(item.hasLockedBlocks) || lockedCount > 0,
+    lockedCount,
+    coverImage: typeof item.coverImage === 'string' ? item.coverImage : undefined,
+    coverDisplayMode:
+      item.coverDisplayMode === 'card-og-only' || item.coverDisplayMode === 'poster'
+        ? item.coverDisplayMode
+        : undefined,
+    coverSource:
+      item.coverSource === 'generated' ||
+      item.coverSource === 'manual' ||
+      item.coverSource === 'inline'
+        ? item.coverSource
+        : undefined,
+    ...(normalizeArticleVisibility(item.visibility)
+      ? { visibility: normalizeArticleVisibility(item.visibility) }
+      : {}),
+    author: typeof item.author === 'string' && item.author ? item.author : 'Developer Owner',
+    readingTimeMin:
+      Number.isFinite(Number(item.readingTimeMin)) && Number(item.readingTimeMin) >= 1
+        ? Math.floor(Number(item.readingTimeMin))
+        : 1,
+    createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : nowIso,
+    updatedAt: typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : nowIso,
+  };
+}
+
+export function readInitialPreloadedNotes(): Note[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const rawList = window.__DEVLOG_INITIAL_NOTES__;
+    if (!Array.isArray(rawList) || rawList.length === 0) return [];
+    return rawList
+      .map(coercePreloadedNote)
+      .filter((n): n is Note => Boolean(n && n.status === 'published'))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  } catch {
+    return [];
+  }
+}
+
+export function readCachedPublicNotes(config: DevLogConfig): Note[] {
+  if (typeof window === 'undefined') return [];
+  const scope = buildPublicNotesCacheScope(config);
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_NOTES_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { scope?: string; notes?: unknown };
+      if (parsed && parsed.scope === scope && Array.isArray(parsed.notes)) {
+        const list = parsed.notes
+          .map(coercePreloadedNote)
+          .filter((n): n is Note => Boolean(n && n.status === 'published'))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        if (list.length > 0) return list;
+      }
+    }
+    if (scope === 'local') {
+      const localRaw = window.localStorage.getItem(LOCAL_NOTES_KEY);
+      if (localRaw) {
+        const parsedLocal = JSON.parse(localRaw) as unknown;
+        if (Array.isArray(parsedLocal)) {
+          return parsedLocal
+            .map(coercePreloadedNote)
+            .filter((n): n is Note => Boolean(n && n.status === 'published'))
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        }
+      }
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return [];
+}
+
+export function writeCachedPublicNotes(config: DevLogConfig, notes: Note[]): void {
+  if (typeof window === 'undefined') return;
+  const scope = buildPublicNotesCacheScope(config);
+  const published = notes
+    .filter((n) => n.status === 'published')
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 40);
+
+  try {
+    window.localStorage.setItem(
+      PUBLIC_NOTES_CACHE_KEY,
+      JSON.stringify({
+        scope,
+        updatedAt: new Date().toISOString(),
+        notes: published,
+      })
+    );
+  } catch {
+    // Fallback jika kuota localStorage penuh: simpan versi ringan tanpa body panjang
+    try {
+      const compact = published.map((n) => ({
+        ...n,
+        contentMd: '',
+      }));
+      window.localStorage.setItem(
+        PUBLIC_NOTES_CACHE_KEY,
+        JSON.stringify({
+          scope,
+          updatedAt: new Date().toISOString(),
+          notes: compact,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
+}
 
 // Helper Base64 UTF-8 aman untuk GitHub Contents API
 function utf8ToBase64(str: string): string {
@@ -43,35 +244,13 @@ function base64ToUtf8(b64: string): string {
 
 function normalizeNote(note: Note): Note {
   const lockedCount = countLockedBlocks(note.contentMd);
+  const visibility = normalizeArticleVisibility(note.visibility);
   return {
     ...note,
+    ...(visibility ? { visibility } : { visibility: undefined }),
     hasLockedBlocks: lockedCount > 0,
     lockedCount,
   };
-}
-
-function detectBotFromUa(ua: string): { isBot: boolean; botName: string | null } {
-  const lower = ua.toLowerCase();
-  const bots: Array<[RegExp, string]> = [
-    [/googlebot|adsbot-google|apis-google/, 'Googlebot'],
-    [/bingbot|msnbot/, 'Bingbot'],
-    [/yandexbot/, 'YandexBot'],
-    [/duckduckbot/, 'DuckDuckBot'],
-    [/baiduspider/, 'Baiduspider'],
-    [/gptbot|chatgpt-user|oai-searchbot/, 'GPTBot'],
-    [/claudebot|anthropic/, 'ClaudeBot'],
-    [/ahrefsbot/, 'AhrefsBot'],
-    [/semrushbot/, 'SemrushBot'],
-    [/facebookexternalhit|twitterbot|whatsapp|telegrambot|slackbot/, 'SocialPreviewBot'],
-    [/bot|crawl|spider|slurp/, 'CrawlerLainnya'],
-  ];
-
-  for (const [pattern, name] of bots) {
-    if (pattern.test(lower)) {
-      return { isBot: true, botName: name };
-    }
-  }
-  return { isBot: false, botName: null };
 }
 
 export class StorageAdapter {
@@ -80,7 +259,11 @@ export class StorageAdapter {
   private d1Token?: string;
 
   constructor(config: DevLogConfig, tokens?: { githubToken?: string; d1Token?: string }) {
-    this.config = config;
+    const normalizedWorkerUrl = normalizeWorkerBaseUrl(config.d1?.workerUrl);
+    this.config =
+      normalizedWorkerUrl !== (config.d1?.workerUrl || '')
+        ? { ...config, d1: { ...config.d1, workerUrl: normalizedWorkerUrl } }
+        : config;
     this.githubToken = tokens?.githubToken;
     this.d1Token = tokens?.d1Token;
   }
@@ -100,11 +283,32 @@ export class StorageAdapter {
     return this.isD1Configured && !this.d1Token && isDevPreviewEnvironment();
   }
 
+  private get en(): boolean {
+    return isEnglishLang(this.config.site.language);
+  }
+
   public getActiveBackendLabel(): string {
-    if (this.isDevLocalD1Fallback) return 'Cloudflare D1 + Dev Preview Lokal';
+    if (this.isDevLocalD1Fallback) {
+      return this.en ? 'Cloudflare D1 + Local Dev Preview' : 'Cloudflare D1 + Dev Preview Lokal';
+    }
     if (this.isD1Configured) return 'Cloudflare D1 + Worker (Mode B)';
     if (this.isGitHubConfigured) return 'GitHub Repository (Mode A)';
-    return 'Penyimpanan Browser Lokal (Pratinjau)';
+    return this.en
+      ? 'Local Browser Storage (Preview)'
+      : 'Penyimpanan Browser Lokal (Pratinjau)';
+  }
+
+  /**
+   * True jika backend aktif dapat menyimpan file WebP secara permanen (D1 ber-token, GitHub PAT, atau mode lokal penuh).
+   */
+  public canPersistMediaPermanently(): boolean {
+    if (this.isD1Configured) {
+      return !this.isDevLocalD1Fallback && Boolean(this.d1Token);
+    }
+    if (this.isGitHubConfigured) {
+      return Boolean(this.githubToken);
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -125,11 +329,14 @@ export class StorageAdapter {
       const combined = Array.from(mergedMap.values()).sort((a, b) =>
         b.updatedAt.localeCompare(a.updatedAt)
       );
+      writeCachedPublicNotes(this.config, combined);
       return includeDrafts ? combined : combined.filter((n) => n.status === 'published');
     }
     if (this.isD1Configured) {
       try {
-        return await this.listNotesFromD1(includeDrafts);
+        const notes = await this.listNotesFromD1(includeDrafts);
+        writeCachedPublicNotes(this.config, notes);
+        return notes;
       } catch (err) {
         console.warn('Gagal mengambil catatan dari Cloudflare D1, beralih ke cache lokal:', err);
       }
@@ -138,6 +345,7 @@ export class StorageAdapter {
       try {
         const notes = await this.listNotesFromGitHub();
         if (notes.length > 0) {
+          writeCachedPublicNotes(this.config, notes);
           return includeDrafts ? notes : notes.filter((n) => n.status === 'published');
         }
       } catch (err) {
@@ -145,6 +353,7 @@ export class StorageAdapter {
       }
     }
     const local = await this.listLocalNotes();
+    writeCachedPublicNotes(this.config, local);
     return includeDrafts ? local : local.filter((n) => n.status === 'published');
   }
 
@@ -171,7 +380,13 @@ export class StorageAdapter {
           { headers }
         );
         if (res.status === 404) return null;
-        if (!res.ok) throw new Error('Gagal memuat catatan dari Cloudflare D1.');
+        if (!res.ok) {
+          throw new Error(
+            this.en
+              ? 'Failed to load note from Cloudflare D1.'
+              : 'Gagal memuat catatan dari Cloudflare D1.'
+          );
+        }
         const data = (await res.json()) as { note: Note };
         return normalizeNote(data.note);
       } catch (err) {
@@ -194,7 +409,11 @@ export class StorageAdapter {
 
     if (this.isD1Configured && !this.isDevLocalD1Fallback) {
       if (!this.d1Token) {
-        throw new Error('Token Admin Worker diperlukan untuk menyimpan ke Cloudflare D1.');
+        throw new Error(
+          this.en
+            ? 'Worker Admin Token is required to save to Cloudflare D1.'
+            : 'Token Admin Worker diperlukan untuk menyimpan ke Cloudflare D1.'
+        );
       }
       const res = await fetch(`${this.config.d1.workerUrl}/api/notes`, {
         method: 'POST',
@@ -206,7 +425,12 @@ export class StorageAdapter {
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'Gagal menyimpan catatan ke Cloudflare D1.');
+        throw new Error(
+          errBody.error ||
+            (this.en
+              ? 'Failed to save note to Cloudflare D1.'
+              : 'Gagal menyimpan catatan ke Cloudflare D1.')
+        );
       }
       const data = (await res.json()) as { note: Note };
       return normalizeNote(data.note);
@@ -228,7 +452,11 @@ export class StorageAdapter {
   async deleteNote(slug: string): Promise<void> {
     if (this.isD1Configured && !this.isDevLocalD1Fallback) {
       if (!this.d1Token) {
-        throw new Error('Token Admin Worker diperlukan untuk menghapus catatan di D1.');
+        throw new Error(
+          this.en
+            ? 'Worker Admin Token is required to delete notes in D1.'
+            : 'Token Admin Worker diperlukan untuk menghapus catatan di D1.'
+        );
       }
       const res = await fetch(
         `${this.config.d1.workerUrl}/api/notes/${encodeURIComponent(slug)}`,
@@ -239,14 +467,32 @@ export class StorageAdapter {
           },
         }
       );
-      if (!res.ok) throw new Error('Gagal menghapus catatan dari Cloudflare D1.');
+      if (!res.ok) {
+        throw new Error(
+          this.en
+            ? 'Failed to delete note from Cloudflare D1.'
+            : 'Gagal menghapus catatan dari Cloudflare D1.'
+        );
+      }
       return;
+    }
+
+    let coverToCleanup = '';
+    try {
+      const target = await this.getNoteBySlug(slug, true);
+      coverToCleanup = target?.coverImage?.trim() || '';
+    } catch {
+      // ignore
     }
 
     if (this.isGitHubConfigured && this.githubToken) {
       await this.deleteNoteFromGitHub(slug);
     }
     await this.deleteLocalNote(slug);
+
+    if (coverToCleanup) {
+      await this.deleteImageByUrl(coverToCleanup, { excludeSlug: slug }).catch(() => {});
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -255,7 +501,11 @@ export class StorageAdapter {
   async uploadImage(img: CompressedImageResult): Promise<string> {
     if (this.isD1Configured && !this.isDevLocalD1Fallback) {
       if (!this.d1Token) {
-        throw new Error('Login Admin Worker diperlukan untuk mengunggah gambar ke D1.');
+        throw new Error(
+          this.en
+            ? 'Worker Admin login is required to upload images to D1.'
+            : 'Login Admin Worker diperlukan untuk mengunggah gambar ke D1.'
+        );
       }
       const res = await fetch(`${this.config.d1.workerUrl}/api/images`, {
         method: 'POST',
@@ -272,7 +522,12 @@ export class StorageAdapter {
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'Gagal mengunggah gambar ke Cloudflare D1.');
+        throw new Error(
+          errBody.error ||
+            (this.en
+              ? 'Failed to upload image to Cloudflare D1.'
+              : 'Gagal mengunggah gambar ke Cloudflare D1.')
+        );
       }
       const data = (await res.json()) as { url: string };
       return data.url.startsWith('http') ? data.url : `${this.config.d1.workerUrl}${data.url}`;
@@ -295,25 +550,109 @@ export class StorageAdapter {
   }
 
   // ---------------------------------------------------------------------------
+  // DELETE IMAGE (Hapus featured image lama agar tidak menumpuk sampah)
+  // ---------------------------------------------------------------------------
+  async deleteImageByUrl(
+    imageUrl: string,
+    options?: { excludeSlug?: string; existingNotes?: Note[] }
+  ): Promise<boolean> {
+    const targetUrl = (imageUrl || '').trim();
+    if (!targetUrl) return false;
+
+    const cleanNotes = options?.existingNotes;
+    if (cleanNotes && cleanNotes.length > 0) {
+      const stillReferencedByAnotherNote = cleanNotes.some(
+        (n) =>
+          n.slug !== options?.excludeSlug &&
+          (n.coverImage?.trim() === targetUrl || n.contentMd.includes(targetUrl))
+      );
+      if (stillReferencedByAnotherNote) {
+        return false;
+      }
+    }
+
+    // 1. Bersihkan dari cache localStorage jika ada
+    try {
+      const raw = localStorage.getItem(LOCAL_IMAGES_KEY);
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, string>;
+        let changed = false;
+        for (const [k, v] of Object.entries(map)) {
+          if (v === targetUrl || targetUrl.endsWith(`/${k}`)) {
+            delete map[k];
+            changed = true;
+          }
+        }
+        if (changed) {
+          localStorage.setItem(LOCAL_IMAGES_KEY, JSON.stringify(map));
+        }
+      }
+    } catch {
+      // ignore localStorage cleanup errors
+    }
+
+    if (targetUrl.startsWith('data:')) {
+      return true;
+    }
+
+    // 2. Hapus dari Cloudflare D1 (/api/images/:id)
+    if (this.isD1Configured && !this.isDevLocalD1Fallback && this.d1Token) {
+      const d1Match = targetUrl.match(/\/api\/images\/([a-zA-Z0-9._-]+)(?:[?#].*)?$/);
+      if (d1Match?.[1]) {
+        const cleanId = d1Match[1].replace(/\.(?:webp|jpe?g|png|gif|avif|svg)$/i, '');
+        const qs = options?.excludeSlug
+          ? `?excludeSlug=${encodeURIComponent(options.excludeSlug)}`
+          : '';
+        const res = await fetch(
+          `${this.config.d1.workerUrl}/api/images/${encodeURIComponent(cleanId)}${qs}`,
+          {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bearer ${this.d1Token}`,
+            },
+          }
+        );
+        return res.ok;
+      }
+    }
+
+    // 3. Hapus dari GitHub Repository (hanya file di folder imagesPath repo aktif)
+    if (this.isGitHubConfigured && this.githubToken) {
+      const deleted = await this.deleteImageFromGitHubByUrl(targetUrl, options?.excludeSlug);
+      return deleted;
+    }
+
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
   // PUBLISH SITEMAP, ROBOTS & ADS.TXT TO GITHUB (Mode A)
   // ---------------------------------------------------------------------------
   async syncSeoFilesToGitHub(notes: Note[]): Promise<void> {
     if (!this.isGitHubConfigured || !this.githubToken) {
-      throw new Error('Konfigurasi GitHub & Token diperlukan untuk sinkronisasi file SEO ke repo.');
+      throw new Error(
+        this.en
+          ? 'GitHub repository config & token are required to sync SEO files.'
+          : 'Konfigurasi GitHub & Token diperlukan untuk sinkronisasi file SEO ke repo.'
+      );
     }
     const baseUrl = this.config.site.baseUrl || window.location.origin;
     const sitemapXml = generateSitemapXml(notes, baseUrl);
     const robotsTxt = generateRobotsTxt(baseUrl);
 
-    await this.putGitHubFile('public/sitemap.xml', sitemapXml, 'chore(seo): perbarui sitemap.xml otomatis');
-    await this.putGitHubFile('public/robots.txt', robotsTxt, 'chore(seo): perbarui robots.txt otomatis');
+    await this.putGitHubFile('public/sitemap.xml', sitemapXml, 'chore(seo): update sitemap.xml');
+    await this.putGitHubFile('public/robots.txt', robotsTxt, 'chore(seo): update robots.txt');
   }
 
   async syncAdsTxtToGitHub(adsTxtContent: string): Promise<void> {
     if (!this.isGitHubConfigured || !this.githubToken) {
-      throw new Error('Konfigurasi GitHub & Token diperlukan untuk commit public/ads.txt ke repo.');
+      throw new Error(
+        this.en
+          ? 'GitHub repository config & token are required to commit public/ads.txt.'
+          : 'Konfigurasi GitHub & Token diperlukan untuk commit public/ads.txt ke repo.'
+      );
     }
-    await this.putGitHubFile('public/ads.txt', adsTxtContent, 'chore(adsense): perbarui public/ads.txt');
+    await this.putGitHubFile('public/ads.txt', adsTxtContent, 'chore(adsense): update public/ads.txt');
   }
 
   // ---------------------------------------------------------------------------
@@ -323,6 +662,7 @@ export class StorageAdapter {
     config: {
       site?: Partial<DevLogConfig['site']>;
       adsense?: Partial<DevLogConfig['adsense']>;
+      comments?: Partial<DevLogConfig['comments']>;
     };
     updatedAt: string | null;
   } | null> {
@@ -336,6 +676,7 @@ export class StorageAdapter {
           config?: {
             site?: Partial<DevLogConfig['site']>;
             adsense?: Partial<DevLogConfig['adsense']>;
+            comments?: Partial<DevLogConfig['comments']>;
           } | null;
           updatedAt?: string | null;
         };
@@ -369,6 +710,7 @@ export class StorageAdapter {
           config: {
             site: parsed.site,
             adsense: parsed.adsense,
+            comments: parsed.comments,
           },
           updatedAt: null,
         };
@@ -384,6 +726,7 @@ export class StorageAdapter {
     synced: boolean;
     target: 'd1' | 'github' | 'local-only';
     updatedAt?: string | null;
+    workerNeedsRedeploy?: boolean;
     reason?: 'no-d1-token' | 'no-github-token' | 'no-remote-backend';
     error?: string;
   }> {
@@ -411,39 +754,70 @@ export class StorageAdapter {
           body: JSON.stringify({
             site: cfg.site,
             adsense: cfg.adsense,
+            comments: cfg.comments,
           }),
         });
         if (!res.ok) {
           const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+          const enCfg = isEnglishLang(cfg.site.language);
           return {
             synced: false,
             target: 'd1',
-            error: errBody.error || `Worker menolak penyimpanan config (${res.status}).`,
+            error:
+              errBody.error ||
+              (enCfg
+                ? `Worker rejected saving config (${res.status}).`
+                : `Worker menolak penyimpanan config (${res.status}).`),
           };
         }
         const data = (await res.json()) as {
           config?: {
             site?: Partial<DevLogConfig['site']>;
             adsense?: Partial<DevLogConfig['adsense']>;
+            comments?: Partial<DevLogConfig['comments']>;
           };
           updatedAt?: string | null;
         };
+        const sentHeroAd = cfg.adsense?.heroArticleAd;
+        const sentHeroHasConfig = Boolean(
+          sentHeroAd &&
+            (sentHeroAd.enabled ||
+              (sentHeroAd.mode && sentHeroAd.mode !== 'off') ||
+              (sentHeroAd.slotId || '').trim() ||
+              (sentHeroAd.customHtml || '').trim() ||
+              (sentHeroAd.customSlots || []).some((s) => Boolean(s?.enabled || (s?.html || '').trim())))
+        );
+        const workerReturnedHeroAd = Boolean(
+          data.config?.adsense &&
+            Object.prototype.hasOwnProperty.call(data.config.adsense, 'heroArticleAd')
+        );
+        const workerNeedsRedeploy = sentHeroHasConfig && !workerReturnedHeroAd;
+
         const syncedPayload = {
           site: data.config?.site || cfg.site,
-          adsense: data.config?.adsense || cfg.adsense,
+          adsense: workerNeedsRedeploy
+            ? {
+                ...(data.config?.adsense || cfg.adsense),
+                heroArticleAd: cfg.adsense.heroArticleAd,
+              }
+            : data.config?.adsense || cfg.adsense,
+          comments: data.config?.comments || cfg.comments,
         };
         markRemoteConfigSynced(syncedPayload, data.updatedAt);
         return {
           synced: true,
           target: 'd1',
           updatedAt: data.updatedAt || null,
+          workerNeedsRedeploy,
         };
       } catch {
+        const enCfg = isEnglishLang(cfg.site.language);
         return {
           synced: false,
           target: 'd1',
-          error:
-            'Koneksi ke Cloudflare Worker gagal saat sinkronisasi config (periksa CORS ALLOWED_ORIGIN).',
+          error: enCfg
+            ? 'Connection to Cloudflare Worker failed while syncing config (check CORS ALLOWED_ORIGIN).'
+            : 'Koneksi ke Cloudflare Worker gagal saat sinkronisasi config (periksa CORS ALLOWED_ORIGIN).',
         };
       }
     }
@@ -464,7 +838,7 @@ export class StorageAdapter {
         await tempAdapter.putGitHubFile(
           'public/config.js',
           exportConfigJsContent(cfg),
-          'chore(config): perbarui tampilan & identitas situs'
+          'chore(config): update site appearance & identity'
         );
         const nowIso = new Date().toISOString();
         markRemoteConfigSynced({ site: cfg.site, adsense: cfg.adsense }, nowIso);
@@ -474,12 +848,15 @@ export class StorageAdapter {
           updatedAt: nowIso,
         };
       } catch (err) {
+        const enCfg = isEnglishLang(cfg.site.language);
         return {
           synced: false,
           target: 'github',
           error:
             err instanceof Error
               ? err.message
+              : enCfg
+              ? 'Failed to commit public/config.js to GitHub repository.'
               : 'Gagal commit public/config.js ke repository GitHub.',
         };
       }
@@ -513,12 +890,13 @@ export class StorageAdapter {
     // Fallback ringan di browser lokal
     try {
       const ua = navigator.userAgent || '';
-      const { isBot, botName } = detectBotFromUa(ua);
+      const { isBot, botName } = detectBotFromUserAgent(ua);
       const raw = localStorage.getItem(LOCAL_STATS_KEY);
       const logs: Array<{
         slug: string;
         viewerType: 'human' | 'bot';
         botName: string | null;
+        userAgent?: string;
         viewedAt: string;
       }> = raw ? JSON.parse(raw) : [];
 
@@ -526,53 +904,278 @@ export class StorageAdapter {
         slug,
         viewerType: isBot ? 'bot' : 'human',
         botName,
+        userAgent: ua.slice(0, 300),
         viewedAt: new Date().toISOString(),
       });
-      localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(logs.slice(0, 300)));
+      localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(logs.slice(0, 1000)));
     } catch {
       // ignore
     }
   }
 
-  async getStats(notes: Note[]): Promise<VaultStats> {
+  private readLocalStatsLogs(): LocalStatLog[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_STATS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as LocalStatLog[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private readLocalStatsArchive(): LocalArchivedStatBucket[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_STATS_ARCHIVE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as LocalArchivedStatBucket[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private compactLocalStatsArchive(retentionDays = LOCAL_STATS_RETENTION_DAYS): {
+    archivedRawRows: number;
+    liveLogs: LocalStatLog[];
+    archiveBuckets: LocalArchivedStatBucket[];
+    summary: StatsArchiveSummary;
+  } {
+    const cutoffIso = getLocalArchiveCutoffIso(retentionDays);
+    const logs = this.readLocalStatsLogs();
+    const archiveBuckets = this.readLocalStatsArchive();
+
+    const toArchive: LocalStatLog[] = [];
+    const remainingLive: LocalStatLog[] = [];
+    for (const log of logs) {
+      if (log.viewedAt && log.viewedAt < cutoffIso) {
+        toArchive.push(log);
+      } else {
+        remainingLive.push(log);
+      }
+    }
+
+    if (toArchive.length > 0) {
+      const map = new Map<string, LocalArchivedStatBucket>();
+      for (const b of archiveBuckets) {
+        const key = `${b.dayDate}\0${b.slug}\0${b.viewerType}\0${b.botName}`;
+        map.set(key, { ...b });
+      }
+      const archivedAt = new Date().toISOString();
+
+      for (const log of toArchive) {
+        const dayDate = String(log.viewedAt || '').slice(0, 10) || cutoffIso.slice(0, 10);
+        const slug = log.slug || 'unknown';
+        const viewerType = log.viewerType === 'bot' ? 'bot' : 'human';
+        const ua = String(log.userAgent || '').trim().slice(0, 300);
+        let botName = '';
+        if (viewerType === 'bot') {
+          const shouldReclassify =
+            Boolean(ua) &&
+            (!log.botName ||
+              log.botName === 'CrawlerLainnya' ||
+              log.botName === 'OtherCrawler' ||
+              log.botName === 'SocialPreviewBot');
+          botName =
+            (shouldReclassify ? detectBotFromUserAgent(ua).botName : null) ||
+            log.botName ||
+            'CrawlerLainnya';
+        }
+        const key = `${dayDate}\0${slug}\0${viewerType}\0${botName}`;
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, {
+            dayDate,
+            slug,
+            viewerType,
+            botName,
+            sampleUserAgent: ua,
+            hitCount: 1,
+            lastSeenAt: log.viewedAt,
+            archivedAt,
+          });
+        } else {
+          prev.hitCount += 1;
+          prev.archivedAt = archivedAt;
+          if (log.viewedAt >= prev.lastSeenAt) {
+            prev.lastSeenAt = log.viewedAt;
+            if (ua) prev.sampleUserAgent = ua;
+          } else if (!prev.sampleUserAgent && ua) {
+            prev.sampleUserAgent = ua;
+          }
+        }
+      }
+
+      const nextArchive = Array.from(map.values()).sort((a, b) =>
+        b.dayDate.localeCompare(a.dayDate)
+      );
+      try {
+        localStorage.setItem(LOCAL_STATS_ARCHIVE_KEY, JSON.stringify(nextArchive));
+        localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(remainingLive));
+      } catch {
+        // ignore storage quota errors
+      }
+      return {
+        archivedRawRows: toArchive.length,
+        liveLogs: remainingLive,
+        archiveBuckets: nextArchive,
+        summary: this.buildLocalArchiveSummary(remainingLive, nextArchive, retentionDays, cutoffIso),
+      };
+    }
+
+    return {
+      archivedRawRows: 0,
+      liveLogs: logs,
+      archiveBuckets,
+      summary: this.buildLocalArchiveSummary(logs, archiveBuckets, retentionDays, cutoffIso),
+    };
+  }
+
+  private buildLocalArchiveSummary(
+    liveLogs: LocalStatLog[],
+    archiveBuckets: LocalArchivedStatBucket[],
+    retentionDays: number,
+    cutoffIso: string
+  ): StatsArchiveSummary {
+    let archivedTotalViews = 0;
+    let archivedHumanViews = 0;
+    let archivedBotViews = 0;
+    let oldestArchivedDay: string | null = null;
+    let newestArchivedDay: string | null = null;
+    let lastArchivedAt: string | null = null;
+
+    for (const b of archiveBuckets) {
+      archivedTotalViews += b.hitCount;
+      if (b.viewerType === 'bot') archivedBotViews += b.hitCount;
+      else archivedHumanViews += b.hitCount;
+      if (!oldestArchivedDay || b.dayDate < oldestArchivedDay) oldestArchivedDay = b.dayDate;
+      if (!newestArchivedDay || b.dayDate > newestArchivedDay) newestArchivedDay = b.dayDate;
+      if (!lastArchivedAt || b.archivedAt > lastArchivedAt) lastArchivedAt = b.archivedAt;
+    }
+
+    const pendingArchiveRowCount = liveLogs.filter(
+      (l) => l.viewedAt && l.viewedAt < cutoffIso
+    ).length;
+
+    return {
+      retentionDays,
+      cutoffIso,
+      liveRowCount: liveLogs.length,
+      pendingArchiveRowCount,
+      archivedRowCount: archiveBuckets.length,
+      archivedTotalViews,
+      archivedHumanViews,
+      archivedBotViews,
+      oldestArchivedDay,
+      newestArchivedDay,
+      lastArchivedAt,
+    };
+  }
+
+  async getStats(notes: Note[], detailRange?: StatsTimeRange): Promise<VaultStats> {
+    const boundaries = getStatsPeriodBoundaries();
+
     if (this.isD1Configured && this.d1Token) {
-      const res = await fetch(`${this.config.d1.workerUrl}/api/stats`, {
+      const params = new URLSearchParams({
+        todayStart: boundaries.todayStartIso,
+        last7Start: boundaries.last7DaysStartIso,
+        last15Start: boundaries.last15DaysStartIso,
+        monthStart: boundaries.thisMonthStartIso,
+      });
+      if (detailRange?.startIso) params.set('detailStart', detailRange.startIso);
+      if (detailRange?.endIso) params.set('detailEnd', detailRange.endIso);
+      if (detailRange?.archiveStartDay) params.set('archiveStartDay', detailRange.archiveStartDay);
+      if (detailRange?.archiveEndDay) params.set('archiveEndDay', detailRange.archiveEndDay);
+
+      const res = await fetch(`${this.config.d1.workerUrl}/api/stats?${params.toString()}`, {
         headers: {
           Authorization: `Bearer ${this.d1Token}`,
         },
       });
       if (res.ok) {
-        return (await res.json()) as VaultStats;
+        const data = (await res.json()) as VaultStats;
+        const periods = data.periods ?? (() => {
+          const fallbackPeriods = computePeriodViewStatsFromLogs(data.recentLogs || [], boundaries);
+          fallbackPeriods.total = {
+            totalViews: Number(data.totalViews || 0),
+            humanViews: Number(data.humanViews || 0),
+            botViews: Number(data.botViews || 0),
+          };
+          return fallbackPeriods;
+        })();
+        const detailSummary = data.detailSummary ?? {
+          totalViews: Number(data.totalViews || 0),
+          humanViews: Number(data.humanViews || 0),
+          botViews: Number(data.botViews || 0),
+        };
+        return { ...data, periods, detailSummary };
       }
     }
 
-    // Fallback stats lokal (Mode A / Preview)
-    const raw = localStorage.getItem(LOCAL_STATS_KEY);
-    const logs: Array<{
-      slug: string;
-      viewerType: 'human' | 'bot';
-      botName: string | null;
-      viewedAt: string;
-    }> = raw ? JSON.parse(raw) : [];
+    // Fallback stats lokal (Mode A / Preview) dengan auto-rollup >30 hari
+    const { liveLogs: logs, archiveBuckets, summary: archiveSummary } =
+      this.compactLocalStatsArchive(LOCAL_STATS_RETENTION_DAYS);
 
     const titleMap = new Map(notes.map((n) => [n.slug, n.title]));
-    const crawlerMap = new Map<string, { count: number; lastSeen: string }>();
+    const crawlerMap = new Map<
+      string,
+      { count: number; lastSeen: string; sampleUserAgent?: string }
+    >();
     const noteMap = new Map<string, { views: number; botViews: number; humanViews: number }>();
 
     let humanViews = 0;
     let botViews = 0;
 
     for (const log of logs) {
+      if (log.viewerType === 'bot') botViews++;
+      else humanViews++;
+    }
+
+    const monthStartDay = boundaries.thisMonthStartIso.slice(0, 10);
+    let archiveMonthTotal = 0;
+    let archiveMonthHuman = 0;
+    let archiveMonthBot = 0;
+
+    for (const b of archiveBuckets) {
+      if (b.viewerType === 'bot') botViews += b.hitCount;
+      else humanViews += b.hitCount;
+      if (b.dayDate >= monthStartDay) {
+        archiveMonthTotal += b.hitCount;
+        if (b.viewerType === 'bot') archiveMonthBot += b.hitCount;
+        else archiveMonthHuman += b.hitCount;
+      }
+    }
+
+    const detailLogs = logs.filter((log) => isTimestampInRange(log.viewedAt, detailRange));
+    const detailArchive = archiveBuckets.filter((b) => isDayInArchiveRange(b.dayDate, detailRange));
+    let detailHumanViews = 0;
+    let detailBotViews = 0;
+
+    for (const log of detailLogs) {
       if (log.viewerType === 'bot') {
-        botViews++;
-        const bName = log.botName || 'CrawlerLainnya';
+        detailBotViews++;
+        const shouldReclassify =
+          Boolean(log.userAgent) &&
+          (!log.botName ||
+            log.botName === 'CrawlerLainnya' ||
+            log.botName === 'OtherCrawler' ||
+            log.botName === 'SocialPreviewBot');
+        const reclassified = shouldReclassify
+          ? detectBotFromUserAgent(log.userAgent || '').botName
+          : null;
+        const bName = reclassified || log.botName || (this.en ? 'OtherCrawler' : 'CrawlerLainnya');
         const prev = crawlerMap.get(bName);
+        const nextLastSeen =
+          prev?.lastSeen && prev.lastSeen > log.viewedAt ? prev.lastSeen : log.viewedAt;
+        const nextSampleUa =
+          prev?.lastSeen && prev.lastSeen > log.viewedAt
+            ? prev.sampleUserAgent || log.userAgent
+            : log.userAgent || prev?.sampleUserAgent;
         crawlerMap.set(bName, {
           count: (prev?.count || 0) + 1,
-          lastSeen: prev?.lastSeen && prev.lastSeen > log.viewedAt ? prev.lastSeen : log.viewedAt,
+          lastSeen: nextLastSeen,
+          ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
         });
       } else {
-        humanViews++;
+        detailHumanViews++;
       }
 
       const nStat = noteMap.get(log.slug) || { views: 0, botViews: 0, humanViews: 0 };
@@ -582,11 +1185,57 @@ export class StorageAdapter {
       noteMap.set(log.slug, nStat);
     }
 
-    return {
-      source: 'local-session',
-      totalViews: logs.length,
+    for (const b of detailArchive) {
+      if (b.viewerType === 'bot') {
+        detailBotViews += b.hitCount;
+        const bName = b.botName || (this.en ? 'OtherCrawler' : 'CrawlerLainnya');
+        const prev = crawlerMap.get(bName);
+        const nextLastSeen =
+          prev?.lastSeen && prev.lastSeen > b.lastSeenAt ? prev.lastSeen : b.lastSeenAt;
+        const nextSampleUa =
+          prev?.lastSeen && prev.lastSeen > b.lastSeenAt
+            ? prev.sampleUserAgent || b.sampleUserAgent
+            : b.sampleUserAgent || prev?.sampleUserAgent;
+        crawlerMap.set(bName, {
+          count: (prev?.count || 0) + b.hitCount,
+          lastSeen: nextLastSeen,
+          ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
+        });
+      } else {
+        detailHumanViews += b.hitCount;
+      }
+
+      const nStat = noteMap.get(b.slug) || { views: 0, botViews: 0, humanViews: 0 };
+      nStat.views += b.hitCount;
+      if (b.viewerType === 'bot') nStat.botViews += b.hitCount;
+      else nStat.humanViews += b.hitCount;
+      noteMap.set(b.slug, nStat);
+    }
+
+    const periods = computePeriodViewStatsFromLogs(logs, boundaries);
+    periods.total = {
+      totalViews: humanViews + botViews,
       humanViews,
       botViews,
+    };
+    periods.thisMonth = {
+      totalViews: periods.thisMonth.totalViews + archiveMonthTotal,
+      humanViews: periods.thisMonth.humanViews + archiveMonthHuman,
+      botViews: periods.thisMonth.botViews + archiveMonthBot,
+    };
+
+    return {
+      source: 'local-session',
+      totalViews: humanViews + botViews,
+      humanViews,
+      botViews,
+      periods,
+      detailSummary: {
+        totalViews: detailHumanViews + detailBotViews,
+        humanViews: detailHumanViews,
+        botViews: detailBotViews,
+      },
+      archiveSummary,
       crawlers: Array.from(crawlerMap.entries())
         .map(([botName, v]) => ({ botName, ...v }))
         .sort((a, b) => b.count - a.count),
@@ -597,8 +1246,176 @@ export class StorageAdapter {
           ...v,
         }))
         .sort((a, b) => b.views - a.views)
-        .slice(0, 8),
+        .slice(0, 10),
       recentLogs: logs.slice(0, 20),
+    };
+  }
+
+  async getStatsArchive(
+    notes: Note[],
+    options?: {
+      month?: string;
+      viewerType?: 'all' | 'human' | 'bot';
+      search?: string;
+      limit?: number;
+      offset?: number;
+      exportAll?: boolean;
+    }
+  ): Promise<StatsArchiveResponse> {
+    if (this.isD1Configured && this.d1Token) {
+      const params = new URLSearchParams();
+      if (options?.month) params.set('month', options.month);
+      if (options?.viewerType && options.viewerType !== 'all') {
+        params.set('viewerType', options.viewerType);
+      }
+      if (options?.search) params.set('search', options.search);
+      if (options?.exportAll) {
+        params.set('export', '1');
+        params.set('limit', '5000');
+      } else {
+        if (options?.limit) params.set('limit', String(options.limit));
+        if (options?.offset) params.set('offset', String(options.offset));
+      }
+
+      const res = await fetch(
+        `${this.config.d1.workerUrl}/api/stats/archive?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${this.d1Token}`,
+          },
+        }
+      );
+      if (!res.ok) {
+        throw new Error(
+          this.en
+            ? 'Failed to load archived statistics from Cloudflare D1 (ensure Worker script is updated).'
+            : 'Gagal memuat gudang arsip statistik dari Cloudflare D1 (pastikan skrip Worker sudah diperbarui).'
+        );
+      }
+      return (await res.json()) as StatsArchiveResponse;
+    }
+
+    const { archiveBuckets, summary } = this.compactLocalStatsArchive(LOCAL_STATS_RETENTION_DAYS);
+    const titleMap = new Map(notes.map((n) => [n.slug, n.title]));
+
+    const monthlyMap = new Map<
+      string,
+      {
+        totalViews: number;
+        humanViews: number;
+        botViews: number;
+        articles: Set<string>;
+        bots: Set<string>;
+        rowsCount: number;
+      }
+    >();
+
+    for (const b of archiveBuckets) {
+      const month = b.dayDate.slice(0, 7);
+      const prev = monthlyMap.get(month) || {
+        totalViews: 0,
+        humanViews: 0,
+        botViews: 0,
+        articles: new Set<string>(),
+        bots: new Set<string>(),
+        rowsCount: 0,
+      };
+      prev.totalViews += b.hitCount;
+      if (b.viewerType === 'bot') {
+        prev.botViews += b.hitCount;
+        if (b.botName) prev.bots.add(b.botName);
+      } else {
+        prev.humanViews += b.hitCount;
+      }
+      prev.articles.add(b.slug);
+      prev.rowsCount += 1;
+      monthlyMap.set(month, prev);
+    }
+
+    const monthly: StatsArchiveMonthlySummary[] = Array.from(monthlyMap.entries())
+      .map(([month, v]) => ({
+        month,
+        totalViews: v.totalViews,
+        humanViews: v.humanViews,
+        botViews: v.botViews,
+        uniqueArticles: v.articles.size,
+        uniqueBots: v.bots.size,
+        rowsCount: v.rowsCount,
+      }))
+      .sort((a, b) => b.month.localeCompare(a.month));
+
+    const search = String(options?.search || '').trim().toLowerCase();
+    const filtered = archiveBuckets
+      .map<StatsArchiveEntry>((b) => ({
+        dayDate: b.dayDate,
+        slug: b.slug,
+        title: titleMap.get(b.slug) || b.slug,
+        viewerType: b.viewerType,
+        botName: b.botName,
+        sampleUserAgent: b.sampleUserAgent,
+        hitCount: b.hitCount,
+        lastSeenAt: b.lastSeenAt,
+      }))
+      .filter((entry) => {
+        if (options?.month && !entry.dayDate.startsWith(options.month)) return false;
+        if (
+          options?.viewerType &&
+          options.viewerType !== 'all' &&
+          entry.viewerType !== options.viewerType
+        ) {
+          return false;
+        }
+        if (search) {
+          const hay =
+            `${entry.slug} ${entry.title} ${entry.botName} ${entry.sampleUserAgent}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          b.dayDate.localeCompare(a.dayDate) ||
+          b.hitCount - a.hitCount ||
+          a.slug.localeCompare(b.slug)
+      );
+
+    const offset = Math.max(0, options?.offset ?? 0);
+    const limit = options?.exportAll ? 5000 : Math.max(1, options?.limit ?? 50);
+
+    return {
+      source: 'local-session',
+      summary,
+      monthly,
+      entries: filtered.slice(offset, offset + limit),
+      totalMatchingEntries: filtered.length,
+    };
+  }
+
+  async runStatsArchive(): Promise<StatsArchiveRunResult> {
+    if (this.isD1Configured && this.d1Token) {
+      const res = await fetch(`${this.config.d1.workerUrl}/api/stats/archive`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.d1Token}`,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(
+          this.en
+            ? 'Failed to archive old statistics in Cloudflare D1.'
+            : 'Gagal menjalankan penggudangan arsip statistik di Cloudflare D1.'
+        );
+      }
+      return (await res.json()) as StatsArchiveRunResult;
+    }
+
+    const result = this.compactLocalStatsArchive(LOCAL_STATS_RETENTION_DAYS);
+    return {
+      ok: true,
+      archivedRawRows: result.archivedRawRows,
+      batchesRun: result.archivedRawRows > 0 ? 1 : 0,
+      remainingPendingRows: result.summary.pendingArchiveRowCount,
+      summary: result.summary,
     };
   }
 
@@ -689,7 +1506,7 @@ export class StorageAdapter {
         const json = (await fileRes.json()) as { content: string; sha: string };
         const rawText = base64ToUtf8(json.content);
         const slugFallback = file.name.replace(/\.md$/, '');
-        const parsed = parseMarkdownWithFrontmatter(rawText, slugFallback);
+        const parsed = parseMarkdownWithFrontmatter(rawText, slugFallback, this.en);
         parsed.sha = json.sha;
         return normalizeNote(parsed);
       })
@@ -738,7 +1555,12 @@ export class StorageAdapter {
 
     if (!res.ok) {
       const err = (await res.json().catch(() => ({}))) as { message?: string };
-      throw new Error(err.message || `Gagal menulis file ${cleanPath} ke GitHub.`);
+      throw new Error(
+        err.message ||
+          (this.en
+            ? `Failed to write ${cleanPath} to GitHub.`
+            : `Gagal menulis file ${cleanPath} ke GitHub.`)
+      );
     }
 
     const result = (await res.json()) as { content?: { sha?: string } };
@@ -784,7 +1606,11 @@ export class StorageAdapter {
     });
 
     if (!res.ok) {
-      throw new Error('Gagal menghapus file catatan dari repository GitHub.');
+      throw new Error(
+        this.en
+          ? 'Failed to delete note file from GitHub repository.'
+          : 'Gagal menghapus file catatan dari repository GitHub.'
+      );
     }
   }
 
@@ -803,6 +1629,81 @@ export class StorageAdapter {
     )}/${encodeURIComponent(branch || 'main')}/${filePath}`;
   }
 
+  private async deleteImageFromGitHubByUrl(
+    rawUrl: string,
+    excludeSlug?: string
+  ): Promise<boolean> {
+    const { owner, repo, branch, imagesPath } = this.config.github;
+    const cleanBranch = branch || 'main';
+    const cleanDir = imagesPath.replace(/^\/+|\/+$/g, '');
+
+    const encodedPrefix = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(
+      repo
+    )}/${encodeURIComponent(cleanBranch)}/`;
+    const plainPrefix = `https://raw.githubusercontent.com/${owner}/${repo}/${cleanBranch}/`;
+
+    let repoRelPath = '';
+    if (rawUrl.startsWith(encodedPrefix)) {
+      try {
+        repoRelPath = decodeURIComponent(rawUrl.slice(encodedPrefix.length));
+      } catch {
+        repoRelPath = rawUrl.slice(encodedPrefix.length);
+      }
+    } else if (rawUrl.startsWith(plainPrefix)) {
+      repoRelPath = rawUrl.slice(plainPrefix.length);
+    } else {
+      return false;
+    }
+
+    // Lindungi file lain di luar folder imagesPath
+    if (!cleanDir || !repoRelPath.startsWith(`${cleanDir}/`)) {
+      return false;
+    }
+
+    // Cek catatan GitHub lain agar tidak menghapus gambar yang masih dipakai artikel lain
+    try {
+      const allNotes = await this.listNotesFromGitHub();
+      const usedElsewhere = allNotes.some(
+        (n) =>
+          n.slug !== excludeSlug &&
+          (n.coverImage?.trim() === rawUrl || n.contentMd.includes(rawUrl))
+      );
+      if (usedElsewhere) return false;
+    } catch {
+      // Jika list catatan gagal, lanjutkan hanya jika gambar memang file hero-cover
+      if (!repoRelPath.includes('/hero-cover-')) return false;
+    }
+
+    const encodedPath = repoRelPath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
+      repo
+    )}/contents/${encodedPath}`;
+
+    const checkRes = await fetch(`${apiUrl}?ref=${encodeURIComponent(cleanBranch)}`, {
+      headers: this.getGitHubHeaders(),
+    });
+    if (!checkRes.ok) return false;
+    const existing = (await checkRes.json()) as { sha?: string };
+    if (!existing.sha) return false;
+
+    const delRes = await fetch(apiUrl, {
+      method: 'DELETE',
+      headers: {
+        ...this.getGitHubHeaders(),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: `chore(media): hapus cover lama ${repoRelPath.split('/').pop() || 'image'}`,
+        sha: existing.sha,
+        branch: cleanBranch,
+      }),
+    });
+    return delRes.ok;
+  }
+
   // ---------------------------------------------------------------------------
   // PRIVATE: CLOUDFLARE D1 IMPLEMENTATION (MODE B)
   // ---------------------------------------------------------------------------
@@ -813,13 +1714,228 @@ export class StorageAdapter {
     }
     const qs = includeDrafts ? '?includeDrafts=1' : '';
     const res = await fetch(`${this.config.d1.workerUrl}/api/notes${qs}`, { headers });
-    if (!res.ok) throw new Error('Gagal mengambil catatan dari Cloudflare D1.');
+    if (!res.ok) {
+      throw new Error(
+        this.en
+          ? 'Failed to fetch notes from Cloudflare D1.'
+          : 'Gagal mengambil catatan dari Cloudflare D1.'
+      );
+    }
     const data = (await res.json()) as { notes: Note[] };
     return (data.notes || []).map(normalizeNote);
   }
+
+  // ---------------------------------------------------------------------------
+  // COMMENTS & MODERATION (CLOUDFLARE D1 + SEO VALUE GATE)
+  // ---------------------------------------------------------------------------
+  async listPublicComments(
+    slug: string,
+    options?: {
+      limit?: number;
+      cursorCreatedAt?: string;
+      cursorId?: string;
+      fresh?: boolean;
+    }
+  ): Promise<CommentsListResponse> {
+    if (!this.isD1Configured) {
+      return { comments: [], totalCount: 0, hasMore: false, nextCursor: null };
+    }
+    const params = new URLSearchParams({
+      slug: slug.trim().toLowerCase(),
+      limit: String(options?.limit || 15),
+    });
+    if (options?.cursorCreatedAt && options?.cursorId) {
+      params.set('cursorCreatedAt', options.cursorCreatedAt);
+      params.set('cursorId', options.cursorId);
+    }
+    if (options?.fresh) {
+      params.set('fresh', '1');
+    }
+    const res = await fetch(`${this.config.d1.workerUrl}/api/comments?${params.toString()}`, {
+      cache: options?.fresh ? 'no-store' : 'default',
+    });
+    if (!res.ok) {
+      throw new Error(
+        this.en ? 'Failed to load reader comments.' : 'Gagal memuat komentar pembaca.'
+      );
+    }
+    return (await res.json()) as CommentsListResponse;
+  }
+
+  async submitPublicComment(payload: {
+    articleSlug: string;
+    parentId?: string | null;
+    authorName: string;
+    content: string;
+    turnstileToken?: string;
+    website?: string;
+  }): Promise<{
+    ok: boolean;
+    status: 'pending' | 'approved';
+    message: string;
+    comment: ArticleComment | null;
+  }> {
+    if (!this.isD1Configured) {
+      throw new Error(
+        this.en
+          ? 'Reader comments require Cloudflare D1 + Worker active.'
+          : 'Komentar pembaca membutuhkan koneksi aktif ke Cloudflare D1 + Worker.'
+      );
+    }
+    const res = await fetch(`${this.config.d1.workerUrl}/api/comments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      status?: 'pending' | 'approved';
+      message?: string;
+      comment?: ArticleComment | null;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(
+        data.error ||
+          (this.en
+            ? 'Your comment could not be submitted.'
+            : 'Komentar Anda belum memenuhi ketentuan atau gagal dikirim.')
+      );
+    }
+    return {
+      ok: Boolean(data.ok),
+      status: data.status === 'approved' ? 'approved' : 'pending',
+      message:
+        data.message ||
+        (this.en
+          ? 'Your comment has been received.'
+          : 'Terima kasih, komentar Anda telah diterima.'),
+      comment: data.comment || null,
+    };
+  }
+
+  async listAdminComments(options?: {
+    status?: CommentStatus | 'all';
+    slug?: string;
+    q?: string;
+    limit?: number;
+  }): Promise<{
+    items: AdminArticleComment[];
+    counts: { pending: number; approved: number; spam: number; total: number };
+  }> {
+    if (!this.isD1Configured || !this.d1Token) {
+      throw new Error(
+        this.en
+          ? 'Cloudflare D1 Worker & Admin Token are required to moderate comments.'
+          : 'Koneksi Cloudflare D1 Worker & Token Admin diperlukan untuk moderasi komentar.'
+      );
+    }
+    const params = new URLSearchParams();
+    if (options?.status) params.set('status', options.status);
+    if (options?.slug) params.set('slug', options.slug);
+    if (options?.q) params.set('q', options.q);
+    if (options?.limit) params.set('limit', String(options.limit));
+
+    const res = await fetch(
+      `${this.config.d1.workerUrl}/api/admin/comments?${params.toString()}`,
+      {
+        headers: {
+          Authorization: `Bearer ${this.d1Token}`,
+        },
+        cache: 'no-store',
+      }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      items?: AdminArticleComment[];
+      counts?: { pending: number; approved: number; spam: number; total: number };
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(
+        data.error ||
+          (this.en ? 'Failed to load comments queue.' : 'Gagal memuat antrean komentar.')
+      );
+    }
+    return {
+      items: data.items || [],
+      counts: data.counts || { pending: 0, approved: 0, spam: 0, total: 0 },
+    };
+  }
+
+  async moderateAdminComment(
+    action: 'approve' | 'spam' | 'pin' | 'unpin' | 'delete' | 'purge-spam',
+    id?: string
+  ): Promise<{ ok: boolean; deleted?: number }> {
+    if (!this.isD1Configured || !this.d1Token) {
+      throw new Error(
+        this.en
+          ? 'Cloudflare D1 Worker & Admin Token are required.'
+          : 'Koneksi Cloudflare D1 Worker & Token Admin diperlukan.'
+      );
+    }
+    const res = await fetch(`${this.config.d1.workerUrl}/api/admin/comments/action`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.d1Token}`,
+      },
+      body: JSON.stringify({ action, id }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      deleted?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(
+        data.error ||
+          (this.en ? 'Moderation action failed.' : 'Aksi moderasi komentar gagal dijalankan.')
+      );
+    }
+    return { ok: Boolean(data.ok), deleted: data.deleted };
+  }
+
+  async replyAdminComment(payload: {
+    parentId: string;
+    content: string;
+    authorName?: string;
+  }): Promise<{ ok: boolean; reply?: ArticleComment }> {
+    if (!this.isD1Configured || !this.d1Token) {
+      throw new Error(
+        this.en
+          ? 'Cloudflare D1 Worker & Admin Token are required.'
+          : 'Koneksi Cloudflare D1 Worker & Token Admin diperlukan.'
+      );
+    }
+    const res = await fetch(`${this.config.d1.workerUrl}/api/admin/comments/reply`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.d1Token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      reply?: ArticleComment;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(
+        data.error ||
+          (this.en ? 'Failed to send admin reply.' : 'Gagal mengirim balasan admin.')
+      );
+    }
+    return { ok: Boolean(data.ok), reply: data.reply };
+  }
 }
 
-export async function verifyGitHubToken(token: string): Promise<{ login: string; name?: string }> {
+export async function verifyGitHubToken(
+  token: string,
+  en = false
+): Promise<{ login: string; name?: string }> {
   const res = await fetch('https://api.github.com/user', {
     headers: {
       Accept: 'application/vnd.github+json',
@@ -827,13 +1943,21 @@ export async function verifyGitHubToken(token: string): Promise<{ login: string;
     },
   });
   if (!res.ok) {
-    throw new Error('GitHub Personal Access Token tidak valid atau kedaluwarsa.');
+    throw new Error(
+      en
+        ? 'Invalid or expired GitHub Personal Access Token.'
+        : 'GitHub Personal Access Token tidak valid atau kedaluwarsa.'
+    );
   }
   return (await res.json()) as { login: string; name?: string };
 }
 
-export async function verifyD1Secret(workerUrl: string, token: string): Promise<boolean> {
-  const cleanUrl = workerUrl.replace(/\/+$/, '');
+export async function verifyD1Secret(
+  workerUrl: string,
+  token: string,
+  en = false
+): Promise<boolean> {
+  const cleanUrl = normalizeWorkerBaseUrl(workerUrl);
   let res: Response;
   try {
     res = await fetch(`${cleanUrl}/api/auth/verify`, {
@@ -846,17 +1970,57 @@ export async function verifyD1Secret(workerUrl: string, token: string): Promise<
   } catch {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     throw new Error(
-      `Koneksi ke Worker (${cleanUrl}) diblokir oleh CORS atau jaringan. Pastikan variabel ALLOWED_ORIGIN di Cloudflare Worker sudah menyertakan "${origin}" (atau "*" sementara untuk uji coba).`
+      en
+        ? `Connection to Worker (${cleanUrl}) was blocked by CORS or network error. Ensure ALLOWED_ORIGIN in Cloudflare Worker includes "${origin}" (or "*" temporarily for testing).`
+        : `Koneksi ke Worker (${cleanUrl}) diblokir oleh CORS atau jaringan. Pastikan variabel ALLOWED_ORIGIN di Cloudflare Worker sudah menyertakan "${origin}" (atau "*" sementara untuk uji coba).`
     );
   }
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    if (res.status === 403 && /turnstile/i.test(String(errBody.error || ''))) {
+      const statsRes = await fetch(`${cleanUrl}/api/stats`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token.trim()}`,
+        },
+      }).catch(() => null);
+      if (statsRes) {
+        if (statsRes.ok) {
+          return true;
+        }
+        const statsErr = (await statsRes.json().catch(() => ({}))) as { error?: string };
+        if (statsRes.status === 429) {
+          throw new Error(
+            statsErr.error ||
+              (en
+                ? 'Too many failed login attempts. Access temporarily blocked by server.'
+                : 'Terlalu banyak percobaan login gagal. Akses diblokir sementara oleh server.')
+          );
+        }
+        if (statsRes.status === 401) {
+          throw new Error(
+            statsErr.error ||
+              (en
+                ? 'Incorrect Editor Room token or password.'
+                : 'Token atau password Editor Room salah.')
+          );
+        }
+      }
+    }
     if (res.status === 429) {
       throw new Error(
-        errBody.error || 'Terlalu banyak percobaan login gagal. Akses diblokir sementara oleh server.'
+        errBody.error ||
+          (en
+            ? 'Too many failed login attempts. Access temporarily blocked by server.'
+            : 'Terlalu banyak percobaan login gagal. Akses diblokir sementara oleh server.')
       );
     }
-    throw new Error(errBody.error || 'Token Editor Room Worker ditolak oleh server Cloudflare.');
+    throw new Error(
+      errBody.error ||
+        (en
+          ? 'Worker Editor Room token rejected by Cloudflare server.'
+          : 'Token Editor Room Worker ditolak oleh server Cloudflare.')
+    );
   }
   return true;
 }
